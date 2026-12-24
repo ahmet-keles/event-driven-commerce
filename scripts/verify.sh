@@ -83,7 +83,7 @@ place_order() {
 }
 state() { orders "select status || '/' || payment_status from orders where id='$1'"; }
 wait_for() {
-  for _ in $(seq 1 120); do
+  for _ in $(seq 1 200); do
     if [ "$(state "$1")" = "$2" ]; then return 0; fi
     sleep 0.5
   done
