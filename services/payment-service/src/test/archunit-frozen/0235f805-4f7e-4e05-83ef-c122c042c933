@@ -1,0 +1,1 @@
+Class <com.ahmetkeles.paymentservice.config.KafkaRetryProperties> is not annotated with @Validated in (KafkaRetryProperties.java:0)

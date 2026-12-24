@@ -1,0 +1,4 @@
+#
+#Thu Dec 24 06:26:25 CST 2026
+classes\ that\ are\ annotated\ with\ @ConfigurationProperties\ should\ be\ annotated\ with\ @Validated,\ because\ a\ bad\ setting\ must\ stop\ the\ app\ at\ startup.\ Add\ @Validated\ and\ limits\ like\ @Positive,\ as\ RetentionProperties\ does=ca7cf0e4-eaed-423f-89d1-7019c29f08bb
+no\ classes\ should\ call\ method\ Instant.now(),\ because\ tests\ cannot\ control\ it.\ Inject\ java.time.Clock\ instead=fe0acf78-c8c3-48f7-899f-273a048514de
