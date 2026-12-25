@@ -10,6 +10,17 @@
           }
         ]
       }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/scripts/docker_guard.py"
+          }
+        ]
+      }
     ]
   },
   "permissions": {
@@ -17,6 +28,8 @@
       "Read(.env)",
       "Edit(/scripts/check.sh)",
       "Edit(/scripts/comment_guard.py)",
+      "Edit(/scripts/docker_guard.py)",
+      "Edit(/tests/test_docker_guard.py)",
       "Edit(**/archunit-frozen/**)",
       "Edit(**/archunit.properties)",
       "Edit(/.claude/hooks/**)",
