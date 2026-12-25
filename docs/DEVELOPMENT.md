@@ -382,3 +382,16 @@ cd services/order-service && ./mvnw -DskipTests package
 
 Produces an executable jar in `target/`. Each service must be built separately;
 there is no parent POM that builds them all.
+
+## Working with AI agents
+
+A Claude Code hook, `scripts/docker_guard.py`, blocks agents from changing the
+main Docker containers and their data. Read-only commands such as `docker ps`
+still work.
+
+Agents test with a separate Compose project, for example `-p commerce-check`.
+`compose.yaml` sets fixed container names, ports and a network name, so a second
+project also needs an override file that changes them. `scripts/verify.sh` shows
+how.
+
+The commands the hook can't catch are listed at the top of the script.
