@@ -149,7 +149,7 @@ sequenceDiagram
     participant P as payment-service
 
     C->>O: POST /api/orders/{id}/items  (per item)
-    Note over O: item + ORDER_ITEM_ADDED outbox row,<br/>one transaction each
+    Note over O: price from the catalog,<br/>item + ORDER_ITEM_ADDED outbox row,<br/>one transaction each
     C->>O: POST /api/orders/{id}/submit
     Note over O: submitted = true (assembly finished)
 
@@ -279,7 +279,7 @@ Failures are classified:
 
 | Class | Examples | Handling |
 |---|---|---|
-| **Business outcome** | insufficient stock, unknown product, declined charge | Never an error: the transaction commits and emits the failure **event** (`INVENTORY_RESERVATION_FAILED`, `PAYMENT_FAILED`) |
+| **Business outcome** | insufficient stock, product without a stock row, declined charge | Never an error: the transaction commits and emits the failure **event** (`INVENTORY_RESERVATION_FAILED`, `PAYMENT_FAILED`) |
 | **Contract violation** | malformed JSON, missing `eventId`/order id, envelope–payload mismatch, integrity violations | `InvalidEventException` → **no retries**, straight to the DLT; the partition keeps moving |
 | **Transient** | DB connection loss, lock timeouts, deadlocks, optimistic-lock conflicts | Retried with backoff; the rolled-back claim lets the retry re-apply cleanly |
 | **Duplicate** | redelivered `eventId` | Consumed and dropped by the ledger; never an error |

@@ -48,11 +48,16 @@ final class OrderApi {
         return body;
     }
 
-    JsonNode addItem(UUID orderId, UUID productId, int quantity, String unitPrice) {
+    JsonNode addItem(UUID orderId, UUID productId, int quantity) {
+        return addItem(orderId, productId, quantity, 200);
+    }
+
+    JsonNode addItem(
+            UUID orderId, UUID productId, int quantity, int expectedStatus) {
         HttpRequest request = postRequest(
                 "/api/orders/" + orderId + "/items",
-                "{\"productId\":\"%s\",\"quantity\":%d,\"unitPrice\":%s}"
-                        .formatted(productId, quantity, unitPrice));
+                "{\"productId\":\"%s\",\"quantity\":%d}"
+                        .formatted(productId, quantity));
 
         HttpResponse<String> response = exchange(request);
 
@@ -63,7 +68,7 @@ final class OrderApi {
             response = exchange(request);
         }
 
-        return assertStatusAndParse(request, response, 200);
+        return assertStatusAndParse(request, response, expectedStatus);
     }
 
     /**

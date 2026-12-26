@@ -1,0 +1,25 @@
+code,name,price,currency,stock
+KIT-001,Stoneware coffee mug,12.50,USD,120
+KIT-002,Glass teapot with strainer,34.90,USD,45
+KIT-003,Cast iron frying pan,48.00,USD,30
+KIT-004,Bamboo cutting board,22.75,USD,80
+KIT-005,"Kitchen knife set, 5 pieces",89.99,USD,25
+KIT-006,Espresso machine with milk frother,649.00,USD,10
+HOM-001,Linen cushion cover,18.40,USD,150
+HOM-002,Wool throw blanket,72.00,USD,40
+HOM-003,Dimmable desk lamp,54.95,USD,60
+HOM-004,Round wall clock,29.50,USD,35
+HOM-005,Scented soy candle,14.25,USD,200
+FUR-001,Folding side table,65.00,USD,28
+FUR-002,Ergonomic office chair,329.00,USD,15
+FUR-003,Solid oak dining table,1000.00,USD,6
+FUR-004,Three-seat fabric sofa,1849.00,USD,4
+OFF-001,Dotted notebook,7.95,USD,300
+OFF-002,Gel pens pack of 10,9.60,USD,250
+OFF-003,Felt laptop sleeve,31.20,USD,70
+OUT-001,Insulated water bottle,24.99,USD,180
+OUT-002,Two-person hiking tent,215.00,USD,12
+OUT-003,Electric city bike,2499.00,USD,3
+OUT-004,Rechargeable camping lantern,39.90,USD,0
+TOY-001,Wooden building blocks,27.80,USD,90
+TOY-002,Puzzle with 1000 pieces,16.99,USD,110

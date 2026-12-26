@@ -5,18 +5,24 @@ import subprocess
 import threading
 import time
 import uuid
+from dataclasses import dataclass, replace
+from pathlib import Path
 
+import psycopg
 import pytest
 from confluent_kafka import Consumer, KafkaException, Producer, TopicPartition
 from confluent_kafka.admin import AdminClient, NewTopic, OffsetSpec
 
 IMAGE = "apache/kafka:4.0.0"
+POSTGRES_IMAGE = "postgres:17-alpine"
 SOURCE_TOPICS = ["order.events", "inventory.events", "payment.events"]
 TOPICS = SOURCE_TOPICS + [f"{topic}.DLT" for topic in SOURCE_TOPICS]
 PARTITIONS = 3
 PRODUCE_REQUEST = 0
 FETCH_REQUEST = 1
 LIST_OFFSETS_REQUEST = 2
+SERVICES = Path(__file__).resolve().parent.parent / "services"
+MIGRATED = "migrated"
 
 
 def free_port():
@@ -29,12 +35,12 @@ def docker(*args):
     return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=120)
 
 
-def wait_for(action):
+def wait_for(action, error=KafkaException):
     deadline = time.monotonic() + 60
     while True:
         try:
             return action()
-        except KafkaException:
+        except error:
             if time.monotonic() > deadline:
                 raise
             time.sleep(0.5)
@@ -208,3 +214,108 @@ def broker():
 def kafka(broker):
     broker.reset()
     return broker
+
+
+@dataclass(frozen=True)
+class Database:
+    port: int
+    user: str
+    password: str
+    name: str = "postgres"
+    host: str = "127.0.0.1"
+
+    def connect(self, autocommit=True):
+        return psycopg.connect(
+            host=self.host,
+            port=self.port,
+            dbname=self.name,
+            user=self.user,
+            password=self.password,
+            autocommit=autocommit,
+            connect_timeout=10,
+        )
+
+    def run(self, sql, *values):
+        with self.connect() as connection:
+            connection.execute(sql, values or None)
+
+    def rows(self, sql, *values):
+        with self.connect() as connection:
+            return connection.execute(sql, values or None).fetchall()
+
+    def settings(self, prefix):
+        return {
+            f"{prefix}HOST": self.host,
+            f"{prefix}PORT": str(self.port),
+            f"{prefix}DB": self.name,
+            f"{prefix}USER": self.user,
+            f"{prefix}PASSWORD": self.password,
+        }
+
+
+@dataclass(frozen=True)
+class Shop:
+    orders: Database
+    inventory: Database
+
+    def settings(self):
+        return {
+            **self.orders.settings("POSTGRES_"),
+            **self.inventory.settings("INVENTORY_POSTGRES_"),
+        }
+
+
+def start_postgres(container, user):
+    server = Database(port=free_port(), user=user, password=f"secret-{uuid.uuid4().hex}")
+    settings = {"POSTGRES_USER": user, "POSTGRES_PASSWORD": server.password}
+    environment = [part for k, v in settings.items() for part in ("-e", f"{k}={v}")]
+    port = f"{server.host}:{server.port}:5432"
+    started = docker("run", "-d", "--name", container, "-p", port, *environment, POSTGRES_IMAGE)
+    assert started.returncode == 0, started.stderr
+    return server
+
+
+def migrate(server, service):
+    wait_for(lambda: server.rows("SELECT 1"), psycopg.OperationalError)
+    server.run(f"CREATE DATABASE {MIGRATED}")
+    folder = SERVICES / service / "src/main/resources/db/migration"
+    files = sorted(folder.glob("V*.sql"), key=lambda file: int(file.name[1:].split("__")[0]))
+    assert files, f"no migrations in {folder}"
+    with replace(server, name=MIGRATED).connect() as connection:
+        for file in files:
+            connection.execute(file.read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="session")
+def database_servers():
+    if docker("info").returncode != 0:
+        pytest.fail("Docker is not running, and these tests need it. Open Docker Desktop first.")
+
+    run_id = uuid.uuid4().hex[:8]
+    containers = [f"seed-test-{run_id}-orders", f"seed-test-{run_id}-inventory"]
+    try:
+        orders = start_postgres(containers[0], "commerce_user")
+        inventory = start_postgres(containers[1], "inventory_user")
+        migrate(orders, "order-service")
+        migrate(inventory, "inventory-service")
+        yield orders, inventory
+    finally:
+        docker("rm", "-f", "-v", *containers)
+
+
+@pytest.fixture
+def new_shop(database_servers):
+    def create():
+        databases = []
+        for server, kind in zip(database_servers, ["orders", "inventory"]):
+            name = f"{kind}_{uuid.uuid4().hex[:8]}"
+            server.run(f"CREATE DATABASE {name} TEMPLATE {MIGRATED}")
+            databases.append(replace(server, name=name))
+        return Shop(*databases)
+
+    return create
+
+
+@pytest.fixture
+def shop(new_shop):
+    return new_shop()

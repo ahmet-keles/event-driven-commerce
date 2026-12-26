@@ -15,9 +15,10 @@ with transactional outboxes, idempotent consumers, and compensating actions.
 
 ## Architecture
 
-- **order-service** — the only HTTP surface (`/api/orders`): clients assemble an
-  order item by item, then explicitly **submit** it. Owns the order state
-  machine, emits order events through its outbox, and applies inventory and
+- **order-service** — the only HTTP surface (`/api/products`, `/api/orders`):
+  clients read the product catalog, assemble an order item by item, then
+  explicitly **submit** it. Prices always come from the catalog, never from the
+  client. Owns the order state machine, emits order events through its outbox, and applies inventory and
   payment outcomes idempotently.
 - **inventory-service** — Kafka-only. Reserves stock per order item
   (optimistically locked, idempotent), reports success or failure as events,
@@ -86,12 +87,13 @@ reservation to the available pool, exactly once.
 
 ## Local Development
 
-Full instructions, including environment variables, seeding inventory, and
+Full instructions, including environment variables, loading products, and
 inspecting state, are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ### Requirements
 
 - Java 21
+- [uv](https://docs.astral.sh/uv/) (runs the Python scripts)
 - Docker (required both for the local stack and for the Testcontainers-based tests)
 - Git
 
@@ -132,9 +134,31 @@ order-service with:
 curl http://localhost:8080/actuator/health   # {"status":"UP"}
 ```
 
+### Load the products
+
+A new shop starts with empty databases: no products and no stock. Start
+order-service and inventory-service once, so they create their tables. Then run
+this from the repository root:
+
+```bash
+set -a
+source .env
+set +a
+
+uv run python scripts/seed_catalog.py                  # loads data/catalog.csv
+uv run python scripts/seed_catalog.py my-products.csv  # or loads your own file
+```
+
+The file needs the columns `code,name,price,currency,stock`. The rules, and what
+a second run changes, are in
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#load-the-product-catalog).
+
 ### Walk the saga
 
 ```bash
+# list the products and pick the id of one in USD
+curl -s localhost:8080/api/products
+
 # create an order, add an item, then submit it
 curl -s -X POST localhost:8080/api/orders \
   -H 'Content-Type: application/json' \
@@ -142,15 +166,18 @@ curl -s -X POST localhost:8080/api/orders \
 
 curl -s -X POST localhost:8080/api/orders/<orderId>/items \
   -H 'Content-Type: application/json' \
-  -d '{"productId":"<seeded productId>","quantity":2,"unitPrice":"12.50"}'
+  -d '{"productId":"<productId>","quantity":2}'
 
 curl -s -X POST localhost:8080/api/orders/<orderId>/submit
 ```
 
-Once inventory reserves every item the order confirms, payment runs
-(25.00 total → approved; 1000.00+ → declined and the order cancels with its
-stock released). Seeding inventory rows is described in
-[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#seeding-inventory).
+The server takes the price from the catalog. An unknown product is refused with
+`404 product_not_found`, and a product in another currency than the order with
+`409 currency_mismatch`.
+
+Once inventory reserves every item the order confirms, payment runs (a total
+below 1000.00 → approved; 1000.00+ → declined and the order cancels with its
+stock released).
 
 ### Run the tests
 
@@ -158,12 +185,12 @@ Docker must be running — the integration tests start real PostgreSQL and Kafka
 containers via Testcontainers.
 
 ```bash
-(cd services/order-service && ./mvnw test)        # 189 tests
+(cd services/order-service && ./mvnw test)        # 235 tests
 (cd services/inventory-service && ./mvnw test)    # 83 tests
 (cd services/payment-service && ./mvnw test)      # 57 tests
 ```
 
-The cross-service end-to-end suite (16 tests: full saga, compensation,
+The cross-service end-to-end suite (17 tests: full saga, compensation,
 duplicate delivery, dead-lettering, payment outcomes, wire contracts) builds
 all three boot jars and runs them as containers against real Kafka and three
 PostgreSQL instances — see

@@ -41,12 +41,13 @@ class SagaE2eTest {
     @Test
     void singleItemSagaEndsConfirmed() {
         UUID productId = UUID.randomUUID();
+        orderDb.seedProduct(productId, "12.50");
         inventoryDb.seedInventory(productId, 10);
 
         UUID orderId = UUID.fromString(
                 api.createOrder(UUID.randomUUID()).get("id").asText());
 
-        JsonNode withItem = api.addItem(orderId, productId, 3, "12.50");
+        JsonNode withItem = api.addItem(orderId, productId, 3);
         UUID orderItemId = UUID.fromString(
                 withItem.get("items").get(0).get("id").asText());
 
@@ -97,12 +98,13 @@ class SagaE2eTest {
     @Test
     void insufficientInventoryEndsCancelled() {
         UUID productId = UUID.randomUUID();
+        orderDb.seedProduct(productId, "12.50");
         inventoryDb.seedInventory(productId, 2);
 
         UUID orderId = UUID.fromString(
                 api.createOrder(UUID.randomUUID()).get("id").asText());
 
-        JsonNode withItem = api.addItem(orderId, productId, 3, "12.50");
+        JsonNode withItem = api.addItem(orderId, productId, 3);
         UUID orderItemId = UUID.fromString(
                 withItem.get("items").get(0).get("id").asText());
 
@@ -124,13 +126,13 @@ class SagaE2eTest {
     }
 
     @Test
-    void unknownProductEndsCancelled() {
+    void productWithoutStockRowEndsCancelled() {
         UUID productId = UUID.randomUUID();
-        // Deliberately not seeded: inventory has never heard of this product.
+        orderDb.seedProduct(productId, "12.50");
 
         UUID orderId = UUID.fromString(
                 api.createOrder(UUID.randomUUID()).get("id").asText());
-        api.addItem(orderId, productId, 3, "12.50");
+        api.addItem(orderId, productId, 3);
 
         await().atMost(WAIT).untilAsserted(() ->
                 assertEquals("CANCELLED", api.orderStatus(orderId)));
@@ -142,6 +144,36 @@ class SagaE2eTest {
                 inventoryDb, orderId, "INVENTORY_RESERVATION_FAILED");
         assertEquals("INVENTORY_ITEM_NOT_FOUND",
                 failedPayload.get("reason").asText());
+    }
+
+    @Test
+    void unknownProductIsRefusedWhenAdded() {
+        UUID unknownProductId = UUID.randomUUID();
+        UUID orderId = UUID.fromString(
+                api.createOrder(UUID.randomUUID()).get("id").asText());
+
+        JsonNode refusal = api.addItem(orderId, unknownProductId, 3, 404);
+
+        assertEquals("product_not_found", refusal.get("error").asText());
+        assertEquals(0, api.getOrder(orderId).get("items").size());
+        assertTrue(orderDb.outboxRow(orderId, "ORDER_ITEM_ADDED").isEmpty(),
+                "a refused item must not be announced");
+
+        UUID knownProductId = UUID.randomUUID();
+        orderDb.seedProduct(knownProductId, "12.50");
+        inventoryDb.seedInventory(knownProductId, 10);
+        JsonNode withKnownItem = api.addItem(orderId, knownProductId, 3);
+        UUID knownItemId = UUID.fromString(
+                withKnownItem.get("items").get(0).get("id").asText());
+
+        await().atMost(WAIT).untilAsserted(() -> assertEquals("RESERVED",
+                inventoryDb.reservationStatus(knownItemId).orElse(null)));
+
+        assertEquals(1, inventoryDb.reservationCount(orderId),
+                "only the known product may be reserved");
+        assertTrue(inventoryDb.inventoryRow(unknownProductId).isEmpty(),
+                "a refused product must not get an inventory row");
+        assertEquals("PENDING", api.orderStatus(orderId));
     }
 
     /** Parses an outbox row's payload so assertions read JSON, not substrings. */

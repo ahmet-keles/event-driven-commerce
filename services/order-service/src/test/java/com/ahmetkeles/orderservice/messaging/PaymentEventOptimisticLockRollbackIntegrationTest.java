@@ -80,7 +80,7 @@ class PaymentEventOptimisticLockRollbackIntegrationTest
         Order order = orderService.createOrder(UUID.randomUUID(), "USD");
         UUID orderId = order.getId();
         UUID itemId = orderService
-                .addItem(orderId, UUID.randomUUID(), 1, new BigDecimal("30.00"))
+                .addItem(orderId, product("30.00"), 1)
                 .getItems().getFirst().getId();
         orderService.submitOrder(orderId);
         orderService.markItemReserved(orderId, itemId);

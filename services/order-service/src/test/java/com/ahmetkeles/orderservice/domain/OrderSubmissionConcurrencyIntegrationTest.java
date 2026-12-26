@@ -78,11 +78,11 @@ class OrderSubmissionConcurrencyIntegrationTest
     void addItemVersusSubmitCommitsExactlyOneOrdering() throws Exception {
         UUID orderId = orderService.createOrder(UUID.randomUUID(), "USD")
                 .getId();
-        UUID originalProductId = UUID.randomUUID();
+        UUID originalProductId = product("10.00");
         orderService.addItem(
-                orderId, originalProductId, 1, new BigDecimal("10.00"));
+                orderId, originalProductId, 1);
 
-        UUID racingProductId = UUID.randomUUID();
+        UUID racingProductId = product("5.00");
         long versionBefore = dbVersionOf(orderId);
 
         List<Throwable> failures = runConcurrently(
@@ -110,8 +110,7 @@ class OrderSubmissionConcurrencyIntegrationTest
             assertThrows(
                     OrderNotModifiableException.class,
                     () -> orderService.addItem(
-                            orderId, racingProductId, 2,
-                            new BigDecimal("5.00"))
+                            orderId, racingProductId, 2)
             );
 
             Order finalOrder = loadOrder(orderId);
@@ -146,7 +145,7 @@ class OrderSubmissionConcurrencyIntegrationTest
         UUID orderId = orderService.createOrder(UUID.randomUUID(), "USD")
                 .getId();
         orderService.addItem(
-                orderId, UUID.randomUUID(), 1, new BigDecimal("10.00"));
+                orderId, product("10.00"), 1);
         UUID onlyItemId = loadOrder(orderId)
                 .getItems().getFirst().getId();
 

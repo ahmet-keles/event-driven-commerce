@@ -12,7 +12,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -302,9 +301,8 @@ class OrderOptimisticLockingIntegrationTest extends PostgreSQLIntegrationTest {
         for (int i = 0; i < itemCount; i++) {
             orderService.addItem(
                     order.getId(),
-                    UUID.randomUUID(),
-                    1 + i,
-                    new BigDecimal("10.00")
+                    product("10.00"),
+                    1 + i
             );
         }
 

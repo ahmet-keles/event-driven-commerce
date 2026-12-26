@@ -84,7 +84,8 @@ totals at or above it decline.
 
 ## Test isolation
 
-- **Unique IDs, no cleanup.** Every test mints fresh UUIDs and every assertion
+- **Unique IDs, no cleanup.** Every test mints fresh UUIDs, adds its own products
+  to the order database and their stock to the inventory database, and every assertion
   is correlation-scoped (`WHERE aggregate_id = …`, records matched by
   envelope content). Nothing truncates or deletes, so the shared stack and
   shared topics are safe.

@@ -13,7 +13,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
-import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -80,10 +79,8 @@ class InventoryEventOptimisticLockRollbackIntegrationTest
             throws Exception {
         Order order = orderService.createOrder(UUID.randomUUID(), "USD");
         UUID orderId = order.getId();
-        orderService.addItem(orderId, UUID.randomUUID(), 1,
-                new BigDecimal("10.00"));
-        orderService.addItem(orderId, UUID.randomUUID(), 2,
-                new BigDecimal("5.00"));
+        orderService.addItem(orderId, product("10.00"), 1);
+        orderService.addItem(orderId, product("5.00"), 2);
         orderService.submitOrder(orderId);
 
         List<OrderItem> items = orderService.getOrder(orderId).getItems();

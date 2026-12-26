@@ -2,7 +2,9 @@ package com.ahmetkeles.orderservice.api;
 
 import com.ahmetkeles.orderservice.domain.EmptyOrderSubmissionException;
 import com.ahmetkeles.orderservice.domain.OrderNotModifiableException;
+import com.ahmetkeles.orderservice.service.CurrencyMismatchException;
 import com.ahmetkeles.orderservice.service.OrderNotFoundException;
+import com.ahmetkeles.orderservice.service.ProductNotFoundException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -17,6 +19,20 @@ public class RestExceptionHandler {
     @ExceptionHandler(OrderNotFoundException.class)
     public ResponseEntity<ApiError> handleOrderNotFound() {
         return error(HttpStatus.NOT_FOUND, "not_found", "Order not found");
+    }
+
+    @ExceptionHandler(ProductNotFoundException.class)
+    public ResponseEntity<ApiError> handleProductNotFound() {
+        return error(HttpStatus.NOT_FOUND, "product_not_found", "Product not found");
+    }
+
+    @ExceptionHandler(CurrencyMismatchException.class)
+    public ResponseEntity<ApiError> handleCurrencyMismatch() {
+        return error(
+                HttpStatus.CONFLICT,
+                "currency_mismatch",
+                "Product currency differs from the order currency"
+        );
     }
 
     @ExceptionHandler(OrderNotModifiableException.class)
