@@ -253,11 +253,12 @@ class PaymentSagaE2eTest {
     /** Creates, fills, and submits an order; reservation runs asynchronously. */
     private UUID submittedOrder(
             UUID productId, int stock, int quantity, String unitPrice) {
+        orderDb.seedProduct(productId, unitPrice);
         inventoryDb.seedInventory(productId, stock);
 
         UUID orderId = UUID.fromString(
                 api.createOrder(UUID.randomUUID()).get("id").asText());
-        api.addItem(orderId, productId, quantity, unitPrice);
+        api.addItem(orderId, productId, quantity);
         api.submit(orderId);
 
         return orderId;

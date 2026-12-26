@@ -11,7 +11,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
-import java.math.BigDecimal;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -73,7 +72,7 @@ class OrderCancellationOptimisticLockRollbackIntegrationTest
         Order order = orderService.createOrder(UUID.randomUUID(), "USD");
         UUID orderId = order.getId();
         UUID itemId = orderService
-                .addItem(orderId, UUID.randomUUID(), 1, new BigDecimal("10.00"))
+                .addItem(orderId, product("10.00"), 1)
                 .getItems().getFirst().getId();
         orderService.submitOrder(orderId);
 

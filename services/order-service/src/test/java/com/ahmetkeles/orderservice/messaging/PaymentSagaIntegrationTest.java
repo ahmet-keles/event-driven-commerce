@@ -229,8 +229,7 @@ class PaymentSagaIntegrationTest extends PostgreSQLIntegrationTest {
 
     private UUID addItem(UUID orderId, String unitPrice) {
         return orderService
-                .addItem(orderId, UUID.randomUUID(), 1,
-                        new BigDecimal(unitPrice))
+                .addItem(orderId, product(unitPrice), 1)
                 .getItems().getLast().getId();
     }
 

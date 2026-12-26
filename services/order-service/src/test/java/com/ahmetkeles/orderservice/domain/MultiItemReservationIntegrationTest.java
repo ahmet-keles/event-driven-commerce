@@ -8,7 +8,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
-import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -132,15 +131,15 @@ class MultiItemReservationIntegrationTest extends PostgreSQLIntegrationTest {
 
     @Test
     void itemsSharingAProductAreReservedIndependently() {
-        UUID sharedProductId = UUID.randomUUID();
+        UUID sharedProductId = product("10.00");
         UUID orderId = orderService
                 .createOrder(UUID.randomUUID(), "USD")
                 .getId();
 
         orderService.addItem(
-                orderId, sharedProductId, 1, new BigDecimal("10.00"));
+                orderId, sharedProductId, 1);
         orderService.addItem(
-                orderId, sharedProductId, 1, new BigDecimal("10.00"));
+                orderId, sharedProductId, 1);
         orderService.submitOrder(orderId);
 
         List<UUID> itemIds = itemIds(orderId);
@@ -164,9 +163,8 @@ class MultiItemReservationIntegrationTest extends PostgreSQLIntegrationTest {
         for (int i = 0; i < itemCount; i++) {
             orderService.addItem(
                     orderId,
-                    UUID.randomUUID(),
-                    1,
-                    new BigDecimal("10.00")
+                    product("10.00"),
+                    1
             );
         }
 

@@ -131,11 +131,12 @@ class DuplicateDeliveryE2eTest {
     @Test
     void duplicateInventoryReservedIsProcessedOnce() {
         UUID productId = UUID.randomUUID();
+        orderDb.seedProduct(productId, "12.50");
         inventoryDb.seedInventory(productId, 10);
 
         UUID orderId = UUID.fromString(
                 api.createOrder(UUID.randomUUID()).get("id").asText());
-        JsonNode withItem = api.addItem(orderId, productId, 3, "12.50");
+        JsonNode withItem = api.addItem(orderId, productId, 3);
         UUID orderItemId = UUID.fromString(
                 withItem.get("items").get(0).get("id").asText());
 
@@ -228,11 +229,12 @@ class DuplicateDeliveryE2eTest {
     @Test
     void republishedOutboxEventIsAbsorbedByConsumerLedger() {
         UUID productId = UUID.randomUUID();
+        orderDb.seedProduct(productId, "12.50");
         inventoryDb.seedInventory(productId, 10);
 
         UUID orderId = UUID.fromString(
                 api.createOrder(UUID.randomUUID()).get("id").asText());
-        JsonNode withItem = api.addItem(orderId, productId, 3, "12.50");
+        JsonNode withItem = api.addItem(orderId, productId, 3);
         UUID orderItemId = UUID.fromString(
                 withItem.get("items").get(0).get("id").asText());
 

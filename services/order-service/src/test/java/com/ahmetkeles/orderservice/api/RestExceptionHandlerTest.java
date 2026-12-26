@@ -11,7 +11,6 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
-import java.math.BigDecimal;
 import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -45,7 +44,7 @@ class RestExceptionHandlerTest {
     @Test
     void optimisticLockingConflictMapsToConflictResponse() throws Exception {
         when(orderService.addItem(
-                any(UUID.class), any(UUID.class), anyInt(), any(BigDecimal.class)))
+                any(UUID.class), any(UUID.class), anyInt()))
                 .thenThrow(new OptimisticLockingFailureException(INTERNAL_DETAIL));
 
         mockMvc.perform(post("/api/orders/{orderId}/items", UUID.randomUUID())
@@ -62,7 +61,7 @@ class RestExceptionHandlerTest {
         UUID orderId = UUID.randomUUID();
 
         when(orderService.addItem(
-                any(UUID.class), any(UUID.class), anyInt(), any(BigDecimal.class)))
+                any(UUID.class), any(UUID.class), anyInt()))
                 .thenThrow(new OrderNotModifiableException(
                         orderId, OrderStatus.CANCELLED));
 
@@ -102,7 +101,7 @@ class RestExceptionHandlerTest {
     }
 
     private String itemRequest() {
-        return "{\"productId\":\"%s\",\"quantity\":1,\"unitPrice\":10.00}"
+        return "{\"productId\":\"%s\",\"quantity\":1}"
                 .formatted(UUID.randomUUID());
     }
 }

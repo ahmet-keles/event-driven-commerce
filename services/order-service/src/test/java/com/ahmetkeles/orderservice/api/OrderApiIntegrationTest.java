@@ -90,7 +90,7 @@ class OrderApiIntegrationTest extends PostgreSQLIntegrationTest {
 
         mockMvc.perform(post("/api/orders/{orderId}/items", orderId)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(itemRequest(UUID.randomUUID(), 2, "15.00")))
+                        .content(itemRequest(product("15.00"), 2)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items", hasSize(1)))
                 .andExpect(jsonPath("$.items[0].quantity").value(2))
@@ -104,12 +104,12 @@ class OrderApiIntegrationTest extends PostgreSQLIntegrationTest {
 
         mockMvc.perform(post("/api/orders/{orderId}/items", orderId)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(itemRequest(UUID.randomUUID(), 2, "15.00")))
+                        .content(itemRequest(product("15.00"), 2)))
                 .andExpect(status().isOk());
 
         mockMvc.perform(post("/api/orders/{orderId}/items", orderId)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(itemRequest(UUID.randomUUID(), 3, "4.50")))
+                        .content(itemRequest(product("4.50"), 3)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalAmount").value(43.50))
                 .andExpect(jsonPath("$.items", hasSize(2)));
@@ -139,7 +139,7 @@ class OrderApiIntegrationTest extends PostgreSQLIntegrationTest {
     void returnsNotFoundWhenAddingItemToUnknownOrder() throws Exception {
         mockMvc.perform(post("/api/orders/{orderId}/items", UUID.randomUUID())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(itemRequest(UUID.randomUUID(), 1, "1.00")))
+                        .content(itemRequest(product("1.00"), 1)))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.error").value("not_found"));
     }
@@ -150,7 +150,7 @@ class OrderApiIntegrationTest extends PostgreSQLIntegrationTest {
 
         mockMvc.perform(post("/api/orders/{orderId}/items", orderId)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(itemRequest(UUID.randomUUID(), 2, "15.00")))
+                        .content(itemRequest(product("15.00"), 2)))
                 .andExpect(status().isOk());
 
         orderService.cancelOrder(orderId);
@@ -163,7 +163,7 @@ class OrderApiIntegrationTest extends PostgreSQLIntegrationTest {
 
         mockMvc.perform(post("/api/orders/{orderId}/items", orderId)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(itemRequest(UUID.randomUUID(), 1, "5.00")))
+                        .content(itemRequest(product("5.00"), 1)))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.error").value("order_not_modifiable"));
 
@@ -182,7 +182,7 @@ class OrderApiIntegrationTest extends PostgreSQLIntegrationTest {
 
         String response = mockMvc.perform(post("/api/orders/{orderId}/items", orderId)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(itemRequest(UUID.randomUUID(), 2, "15.00")))
+                        .content(itemRequest(product("15.00"), 2)))
                 .andExpect(status().isOk())
                 .andReturn()
                 .getResponse()
@@ -205,7 +205,7 @@ class OrderApiIntegrationTest extends PostgreSQLIntegrationTest {
 
         mockMvc.perform(post("/api/orders/{orderId}/items", orderId)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(itemRequest(UUID.randomUUID(), 1, "5.00")))
+                        .content(itemRequest(product("5.00"), 1)))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.error").value("order_not_modifiable"));
 
@@ -224,7 +224,7 @@ class OrderApiIntegrationTest extends PostgreSQLIntegrationTest {
 
         mockMvc.perform(post("/api/orders/{orderId}/items", orderId)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(itemRequest(UUID.randomUUID(), 2, "15.00")))
+                        .content(itemRequest(product("15.00"), 2)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.submitted").value(false));
 
@@ -247,7 +247,7 @@ class OrderApiIntegrationTest extends PostgreSQLIntegrationTest {
 
         mockMvc.perform(post("/api/orders/{orderId}/items", orderId)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(itemRequest(UUID.randomUUID(), 1, "5.00")))
+                        .content(itemRequest(product("5.00"), 1)))
                 .andExpect(status().isOk());
 
         mockMvc.perform(post("/api/orders/{orderId}/submit", orderId))
@@ -292,7 +292,7 @@ class OrderApiIntegrationTest extends PostgreSQLIntegrationTest {
 
         mockMvc.perform(post("/api/orders/{orderId}/items", orderId)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(itemRequest(UUID.randomUUID(), 2, "15.00")))
+                        .content(itemRequest(product("15.00"), 2)))
                 .andExpect(status().isOk());
 
         mockMvc.perform(post("/api/orders/{orderId}/submit", orderId))
@@ -306,7 +306,7 @@ class OrderApiIntegrationTest extends PostgreSQLIntegrationTest {
 
         mockMvc.perform(post("/api/orders/{orderId}/items", orderId)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(itemRequest(UUID.randomUUID(), 1, "5.00")))
+                        .content(itemRequest(product("5.00"), 1)))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.error").value("order_not_modifiable"));
 
@@ -339,8 +339,8 @@ class OrderApiIntegrationTest extends PostgreSQLIntegrationTest {
         return UUID.fromString(body.get("id").asText());
     }
 
-    private String itemRequest(UUID productId, int quantity, String unitPrice) {
-        return "{\"productId\":\"%s\",\"quantity\":%d,\"unitPrice\":%s}"
-                .formatted(productId, quantity, unitPrice);
+    private String itemRequest(UUID productId, int quantity) {
+        return "{\"productId\":\"%s\",\"quantity\":%d}"
+                .formatted(productId, quantity);
     }
 }

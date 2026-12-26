@@ -11,6 +11,7 @@ shared infrastructure.
 |---|---|
 | **Java 21** | All three services' `pom.xml` files set `<java.version>21</java.version>` and inherit the Spring Boot `4.1.1` parent, whose baseline is Java 21. The build will not run on an older JDK. |
 | **Docker** (Docker Desktop, Colima, or any Docker-API-compatible engine) | Runs PostgreSQL and Kafka locally via Compose, **and** is required for the test suites — the integration tests use Testcontainers and start real containers. |
+| **[uv](https://docs.astral.sh/uv/)** | Runs the Python scripts, such as the one that loads the products. |
 | **Git** | Source control. |
 
 No local Maven installation is needed: use the `./mvnw` wrapper inside each
@@ -29,7 +30,9 @@ docker info      # must succeed; the daemon has to be running
 compose.yaml                    postgres, inventory-postgres, payment-postgres, kafka
 .env.example                    template for local secrets/config
 .github/workflows/ci.yml        CI: all service suites + e2e on Java 21
+data/catalog.csv                the included products
 docs/                           this documentation
+scripts/seed_catalog.py         loads products and stock from a CSV file
 services/order-service/         Spring Boot app, REST API + Kafka
 services/inventory-service/     Spring Boot app, Kafka only (no HTTP)
 services/payment-service/       Spring Boot app, Kafka only (no HTTP)
@@ -131,7 +134,7 @@ set +a
 ./mvnw spring-boot:run
 ```
 
-Flyway applies `V1`/`V2` on startup and Hibernate validates the mappings against
+Flyway applies the migrations on startup and Hibernate validates the mappings against
 the result. The API listens on `http://localhost:8080`.
 
 Health check:
@@ -141,25 +144,36 @@ curl http://localhost:8080/actuator/health
 # {"status":"UP"}
 ```
 
-Exercise the API:
+Exercise the API. First start inventory-service (step 4) and
+[load the product catalog](#load-the-product-catalog):
 
 ```bash
-# 1. create an order
+# 1. list the products and pick the id of one in USD
+curl -s http://localhost:8080/api/products
+
+# 2. create an order
 curl -s -X POST http://localhost:8080/api/orders \
   -H 'Content-Type: application/json' \
   -d '{"customerId":"11111111-1111-1111-1111-111111111111","currency":"USD"}'
 
-# 2. add an item (drives the inventory reservation flow)
+# 3. add an item (drives the inventory reservation flow)
 curl -s -X POST http://localhost:8080/api/orders/<ORDER_ID>/items \
   -H 'Content-Type: application/json' \
-  -d '{"productId":"22222222-2222-2222-2222-222222222222","quantity":2,"unitPrice":9.99}'
+  -d '{"productId":"<PRODUCT_ID>","quantity":2}'
 
-# 3. submit the order — assembly is finished, no more items coming
+# 4. submit the order — assembly is finished, no more items coming
 curl -s -X POST http://localhost:8080/api/orders/<ORDER_ID>/submit
 
-# 4. read the final state
+# 5. read the final state
 curl -s http://localhost:8080/api/orders/<ORDER_ID>
 ```
+
+You send only the product and the quantity. The server takes the price from the
+catalog and ignores a `unitPrice` in the request. Two requests are refused, and
+the order stays as it was:
+
+- a product that is not in the catalog: `404 product_not_found`
+- a product in another currency than the order: `409 currency_mismatch`
 
 An order is confirmed only once it has been **submitted and every item is
 reserved** — inventory reservation alone never confirms it; whichever of the
@@ -234,22 +248,85 @@ Verify it by watching its log (`Recorded completed payment …` /
 `Recorded failed payment …` on the order-service side) or by querying its
 database (see below).
 
-## Seeding inventory
+## Load the product catalog
 
-There is no API, admin endpoint, or seed migration that creates
-`inventory_items` rows. An `ORDER_ITEM_ADDED` event for a product with no row
-now produces an `INVENTORY_RESERVATION_FAILED` event with
-`reason=INVENTORY_ITEM_NOT_FOUND`, and the order is **cancelled** rather than
-confirmed — so insert stock before running the happy-path flow:
+The catalog is the list of products the shop sells. Name, price and currency are
+in the `products` table of the order database. Stock is in the `inventory_items`
+table of the inventory database. One script fills both from a CSV file.
+
+A new owner starts with empty databases: no products and no stock. Start
+order-service and inventory-service once first, because they create the tables.
+
+The script reads the same `POSTGRES_*` and `INVENTORY_POSTGRES_*` variables as
+the services. It does not open `.env` itself, so load that file into your
+terminal first. From the repository root:
 
 ```bash
-docker exec -it commerce-inventory-postgres \
-  psql -U inventory_user -d inventory -c \
-  "INSERT INTO inventory_items (product_id, available_quantity, reserved_quantity, version, updated_at)
-   VALUES ('22222222-2222-2222-2222-222222222222', 100, 0, 0, now());"
+set -a
+source .env
+set +a
+
+uv run python scripts/seed_catalog.py
 ```
 
-Use the same `productId` in the `POST /api/orders/{id}/items` request above.
+This loads `data/catalog.csv`, a set of invented products in USD. Some cost
+1000.00 or more, so you can see a declined payment. One has no stock left, so you
+can see a cancelled order.
+
+### Use your own products
+
+Replace `data/catalog.csv`, or give the path of another file:
+
+```bash
+uv run python scripts/seed_catalog.py path/to/my-products.csv
+```
+
+Save the file as UTF-8, with commas between the values, a header row and these
+columns:
+
+| Column | Rule |
+|---|---|
+| `code` | Your own product code. Not empty, and used only once in the file |
+| `name` | Not empty |
+| `price` | Zero or more, at most 2 decimals, with a dot: `12.50`. At most 36 digits before the dot |
+| `currency` | 3 capital letters, for example `USD` |
+| `stock` | A whole number from 0 to 2147483647 |
+
+Each of these columns must appear exactly once in the header. Other columns are
+allowed and ignored. Put double quotes around a value that contains a comma:
+`"Shelf, wide"`.
+
+The script checks the whole file before it writes anything. It stops at the first
+problem, gives the reason and writes nothing. If the problem is in one row, it
+also gives the row number:
+
+- Counting starts at 1 with the first row of the file, normally the header.
+- A row with only empty cells is skipped, but it still counts.
+- A line break inside a quoted cell does not start a new row. After such a cell,
+  the row number is lower than the line number in a text editor.
+- For broken quotes, it is the row where the broken row starts.
+
+Some versions of Excel save a CSV file with semicolons. The script refuses such a
+file and asks you to save it with commas. Check the prices too: `12,50` must
+become `12.50`.
+
+The product ID is made from the code, so the same code always gives the same ID.
+If you change a code, the shop gets a new product and the old one stays.
+
+### Run it again
+
+You can run the script as often as you like, also after it stopped halfway. The
+next run completes the work.
+
+| A new run does | A new run does not |
+|---|---|
+| Update the name, price and currency of products in the file | Change stock that already exists. It does not restock |
+| Add new products with their stock | Remove products that are missing from the file |
+| Add stock for a product that has no stock row | Change the price of items already in an order |
+
+Stock is saved before products. If the script stops in between, there can be
+stock for a product that is not listed yet, but never a listed product without a
+stock row.
 
 ## Inspecting state
 

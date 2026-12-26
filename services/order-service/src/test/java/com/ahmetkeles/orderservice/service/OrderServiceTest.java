@@ -4,6 +4,7 @@ import com.ahmetkeles.orderservice.domain.Order;
 import com.ahmetkeles.orderservice.domain.OrderItem;
 import com.ahmetkeles.orderservice.outbox.OutboxEventRepository;
 import com.ahmetkeles.orderservice.repository.OrderRepository;
+import com.ahmetkeles.orderservice.repository.ProductRepository;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.ObjectMapper;
 
@@ -27,11 +28,14 @@ import static org.mockito.Mockito.when;
 class OrderServiceTest {
 
     private final OrderRepository orderRepository = mock(OrderRepository.class);
+    private final ProductRepository productRepository =
+            mock(ProductRepository.class);
     private final OutboxEventRepository outboxEventRepository =
             mock(OutboxEventRepository.class);
     private final OrderService orderService =
             new OrderService(
                     orderRepository,
+                    productRepository,
                     outboxEventRepository,
                     new ObjectMapper()
             );
@@ -163,8 +167,7 @@ class OrderServiceTest {
                 () -> orderService.addItem(
                         orderId,
                         UUID.randomUUID(),
-                        1,
-                        new BigDecimal("10.00")
+                        1
                 )
         );
 
@@ -189,8 +192,7 @@ class OrderServiceTest {
                 () -> orderService.addItem(
                         orderId,
                         UUID.randomUUID(),
-                        1,
-                        new BigDecimal("10.00")
+                        1
                 )
         );
 
@@ -247,8 +249,7 @@ class OrderServiceTest {
                 () -> orderService.addItem(
                         orderId,
                         UUID.randomUUID(),
-                        1,
-                        new BigDecimal("10.00")
+                        1
                 )
         );
 

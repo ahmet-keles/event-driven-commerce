@@ -2,6 +2,7 @@ package com.ahmetkeles.e2e;
 
 import org.testcontainers.containers.PostgreSQLContainer;
 
+import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -41,6 +42,19 @@ final class Db {
                 statement -> {
                     statement.setObject(1, productId);
                     statement.setInt(2, availableQuantity);
+                    statement.executeUpdate();
+                    return null;
+                });
+    }
+
+    void seedProduct(UUID productId, String price) {
+        execute(
+                "INSERT INTO products (id, name, price, currency)"
+                        + " VALUES (?, ?, ?, 'USD')",
+                statement -> {
+                    statement.setObject(1, productId);
+                    statement.setString(2, "Product " + productId);
+                    statement.setBigDecimal(3, new BigDecimal(price));
                     statement.executeUpdate();
                     return null;
                 });

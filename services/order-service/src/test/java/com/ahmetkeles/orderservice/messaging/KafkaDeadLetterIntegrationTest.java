@@ -1,6 +1,7 @@
 package com.ahmetkeles.orderservice.messaging;
 
 import com.ahmetkeles.orderservice.OrderServiceApplication;
+import com.ahmetkeles.orderservice.TestCatalog;
 import com.ahmetkeles.orderservice.domain.Order;
 import com.ahmetkeles.orderservice.domain.OrderItem;
 import com.ahmetkeles.orderservice.domain.OrderStatus;
@@ -20,6 +21,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -28,7 +30,6 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.kafka.KafkaContainer;
 import tools.jackson.databind.ObjectMapper;
 
-import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -192,6 +193,9 @@ class KafkaDeadLetterIntegrationTest {
 
     @Autowired
     private OrderService orderService;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     @Test
     void transientFailureIsRetriedAndEventuallyProcessed() throws Exception {
@@ -426,9 +430,8 @@ class KafkaDeadLetterIntegrationTest {
 
         orderService.addItem(
                 order.getId(),
-                UUID.randomUUID(),
-                3,
-                new BigDecimal("12.50")
+                TestCatalog.addProduct(jdbcTemplate, "12.50", "USD"),
+                3
         );
 
         return orderService.submitOrder(order.getId());

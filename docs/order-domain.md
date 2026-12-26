@@ -35,7 +35,8 @@ Represents one product inside an order.
 - `id` — UUID identifying the order item
 - `productId` — identifier of the purchased product
 - `quantity` — number of units ordered
-- `unitPrice` — price of one unit
+- `unitPrice` — price of one unit, copied from the product catalog when the item
+  is added; a later price change does not affect it
 - `reserved` — whether inventory has reserved this item; confirmation requires
   every item to be reserved
 

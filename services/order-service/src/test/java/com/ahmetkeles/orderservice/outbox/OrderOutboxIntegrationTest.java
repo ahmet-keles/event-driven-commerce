@@ -11,7 +11,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
 
@@ -73,13 +72,12 @@ class OrderOutboxIntegrationTest extends PostgreSQLIntegrationTest {
         Order order = orderService.createOrder(UUID.randomUUID(), "USD");
         outboxEventRepository.deleteAll();
 
-        UUID productId = UUID.randomUUID();
+        UUID productId = product("15.00");
 
         orderService.addItem(
                 order.getId(),
                 productId,
-                2,
-                new BigDecimal("15.00")
+                2
         );
 
         List<OutboxEvent> events =
@@ -148,8 +146,7 @@ class OrderOutboxIntegrationTest extends PostgreSQLIntegrationTest {
     void cancellingTerminalOrderEmitsNothing() {
         Order order = orderService.createOrder(UUID.randomUUID(), "USD");
         UUID itemId = orderService.addItem(
-                        order.getId(), UUID.randomUUID(), 1,
-                        new BigDecimal("10.00"))
+                        order.getId(), product("10.00"), 1)
                 .getItems().getFirst().getId();
         orderService.submitOrder(order.getId());
         orderService.markItemReserved(order.getId(), itemId);
