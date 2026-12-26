@@ -54,7 +54,9 @@ class CompensationE2eTest {
     void cancellationReleasesEarlierReservationsAndAbsorbsDuplicates() {
         UUID productA = UUID.randomUUID();
         UUID productB = UUID.randomUUID();
+        orderDb.seedProduct(productA, "12.50");
         inventoryDb.seedInventory(productA, 10);
+        orderDb.seedProduct(productB, "8.00");
         inventoryDb.seedInventory(productB, 2);
 
         UUID orderId = UUID.fromString(
@@ -65,7 +67,7 @@ class CompensationE2eTest {
         // proves release of a committed reservation, not a lucky ordering.
         // The order is still being assembled (not yet submitted), so A's
         // fast reservation cannot prematurely confirm it.
-        JsonNode withA = api.addItem(orderId, productA, 3, "12.50");
+        JsonNode withA = api.addItem(orderId, productA, 3);
         UUID itemAId = UUID.fromString(
                 withA.get("items").get(0).get("id").asText());
 
@@ -78,7 +80,7 @@ class CompensationE2eTest {
 
         // Item B cannot be satisfied: the failure cancels the order, and the
         // cancellation must release item A's stock.
-        JsonNode withB = api.addItem(orderId, productB, 5, "8.00");
+        JsonNode withB = api.addItem(orderId, productB, 5);
         UUID itemBId = itemIdForProduct(withB, productB);
 
         // All desired items are in place: finalize assembly. Until this

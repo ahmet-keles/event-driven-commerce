@@ -14,8 +14,8 @@ flowchart LR
     client([HTTP client])
 
     subgraph order["order-service (:8080)"]
-        orderapi["REST API<br/>/api/orders"]
-        orderdb[("PostgreSQL<br/>commerce :5433<br/>orders, order_items,<br/>processed_events,<br/>outbox_events")]
+        orderapi["REST API<br/>/api/products<br/>/api/orders"]
+        orderdb[("PostgreSQL<br/>commerce :5433<br/>products,<br/>orders, order_items,<br/>processed_events,<br/>outbox_events")]
     end
 
     subgraph inventory["inventory-service (no HTTP API)"]
@@ -88,13 +88,14 @@ Source: `services/order-service/src/main/java/com/ahmetkeles/orderservice`
    a JPA `@Version` column: concurrent writes (`addItem` vs `submit`, a
    reservation vs a cancellation) serialize into exactly one committed
    ordering, never a silent lost update.
-2. **Expose the public REST API** (`api/OrderController`):
+2. **Expose the public REST API** (`api/`):
 
    | Method | Path | Behavior |
    |---|---|---|
+   | `GET` | `/api/products` | Returns `id`, `name`, `price` and `currency` of every product, sorted by name; an empty list when there are none |
    | `POST` | `/api/orders` | Creates a `PENDING` order from `{customerId, currency}`, returns `201` |
    | `GET` | `/api/orders/{orderId}` | Returns the order with its items, submission flag, and status |
-   | `POST` | `/api/orders/{orderId}/items` | Adds `{productId, quantity, unitPrice}`; allowed only while the order is `PENDING` **and not yet submitted** |
+   | `POST` | `/api/orders/{orderId}/items` | Adds `{productId, quantity}` at the catalog price; a `unitPrice` in the request is ignored; allowed only while the order is `PENDING` **and not yet submitted** |
    | `POST` | `/api/orders/{orderId}/submit` | Finalizes assembly; requires at least one item; duplicate submits are no-ops |
 
    `RestExceptionHandler` maps everything to `ApiError {status, error, message}`:
@@ -102,6 +103,8 @@ Source: `services/order-service/src/main/java/com/ahmetkeles/orderservice`
    | HTTP | `error` | When |
    |---|---|---|
    | `404` | `not_found` | Unknown order id |
+   | `404` | `product_not_found` | `addItem` with a product that is not in the catalog |
+   | `409` | `currency_mismatch` | `addItem` with a product in another currency than the order |
    | `409` | `order_not_modifiable` | `addItem` on a submitted or terminal order; `submit` on a cancelled order |
    | `409` | `order_empty` | `submit` on an order with no items |
    | `409` | `concurrent_modification` | An optimistic-lock race lost to a concurrent write; the client retries |
@@ -122,15 +125,21 @@ Source: `services/order-service/src/main/java/com/ahmetkeles/orderservice`
    (`INVENTORY_RESERVATION_FAILED`); `PaymentEventsConsumer` settles the
    payment leg (`PAYMENT_COMPLETED`) or cancels the confirmed order
    (`PAYMENT_FAILED`).
-6. **Expose health.** `management.endpoints.web.exposure.include=health,info`.
+6. **Own the product catalog.** The `products` table holds the name, price and
+   currency of each product. An order item copies the price when it is added, so
+   a later price change does not touch existing orders. Stock is not in the
+   catalog, because it belongs to inventory-service. `scripts/seed_catalog.py`
+   fills the table from a CSV file (see
+   [DEVELOPMENT.md](DEVELOPMENT.md#load-the-product-catalog)).
+7. **Expose health.** `management.endpoints.web.exposure.include=health,info`.
 
 ### order-service schema
 
-Migrations `V1`–`V8`: the order and item tables, the outbox, per-item
+Migrations `V1`–`V9`: the order and item tables, the outbox, per-item
 `reserved` flags, the `processed_events` ledger, the optimistic-lock
-`version`, the `submitted` flag, the `payment_status` column, and a hardening
+`version`, the `submitted` flag, the `payment_status` column, a hardening
 pass (NOT NULL and CHECK constraints, publisher-shaped partial indexes,
-retention indexes).
+retention indexes), and the `products` table.
 
 ## inventory-service responsibilities
 
@@ -156,9 +165,9 @@ Source: `services/inventory-service/src/main/java/com/ahmetkeles/inventoryservic
    first, so a late `ORDER_ITEM_ADDED` arriving after the cancellation
    reserves nothing instead of leaking stock.
 4. **Publish the outbox** (`inventory.events`).
-5. **No HTTP surface.** There is no API or migration that seeds
-   `inventory_items` — stock rows are inserted directly (see
-   [DEVELOPMENT.md](DEVELOPMENT.md#seeding-inventory)).
+5. **No HTTP surface.** No API or migration creates `inventory_items` rows.
+   `scripts/seed_catalog.py` adds them from the catalog file (see
+   [DEVELOPMENT.md](DEVELOPMENT.md#load-the-product-catalog)).
 
 ### inventory-service schema
 
@@ -267,8 +276,8 @@ The rules, as coded in the aggregate:
 - **Flyway migrations** with `ddl-auto=validate` everywhere; schemas hardened
   with NOT NULL and CHECK constraints so no write path can persist an
   unrepresentable row.
-- **Testcontainers test suites** per service (order 189, inventory 83,
-  payment 57) plus a 16-test cross-service end-to-end suite that runs all
+- **Testcontainers test suites** per service (order 235, inventory 83,
+  payment 57) plus a 17-test cross-service end-to-end suite that runs all
   three boot jars as containers against real Kafka and three PostgreSQL
   instances.
 - **GitHub Actions CI** running all four suites on Java 21 for every push to

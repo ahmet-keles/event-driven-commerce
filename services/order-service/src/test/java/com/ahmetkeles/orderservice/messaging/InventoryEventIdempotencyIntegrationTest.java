@@ -13,7 +13,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import tools.jackson.databind.ObjectMapper;
 
-import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -247,9 +246,8 @@ class InventoryEventIdempotencyIntegrationTest
         for (int i = 0; i < itemCount; i++) {
             orderService.addItem(
                     order.getId(),
-                    UUID.randomUUID(),
-                    1,
-                    new BigDecimal("9.99")
+                    product("9.99"),
+                    1
             );
         }
 

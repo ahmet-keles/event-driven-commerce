@@ -69,6 +69,7 @@ class WireContractTest {
     private void capturedOrderCreatedAndItemAddedMatchFixtures() {
         UUID customerId = UUID.randomUUID();
         UUID productId = UUID.randomUUID();
+        orderDb.seedProduct(productId, "12.5");
         inventoryDb.seedInventory(productId, 10);
 
         UUID orderId = UUID.fromString(
@@ -91,7 +92,7 @@ class WireContractTest {
         // Quantity and price mirror the fixture's values so non-identity
         // fields compare exactly. Submission finalizes assembly so the
         // reservation can confirm the order and open the payment leg.
-        JsonNode withItem = api.addItem(orderId, productId, 3, "12.5");
+        JsonNode withItem = api.addItem(orderId, productId, 3);
         UUID orderItemId = UUID.fromString(
                 withItem.get("items").get(0).get("id").asText());
         api.submit(orderId);
@@ -165,12 +166,13 @@ class WireContractTest {
 
     private void capturedPaymentFailedMatchesFixture() {
         UUID productId = UUID.randomUUID();
+        orderDb.seedProduct(productId, "250.00");
         inventoryDb.seedInventory(productId, 10);
 
         UUID orderId = UUID.fromString(
                 api.createOrder(UUID.randomUUID()).get("id").asText());
         // 4 x 250.00 = 1000.00, at the gateway's decline threshold.
-        api.addItem(orderId, productId, 4, "250.00");
+        api.addItem(orderId, productId, 4);
         api.submit(orderId);
 
         JsonNode failed = topics.awaitEnvelope(
@@ -193,11 +195,12 @@ class WireContractTest {
 
     private void capturedReservationFailedMatchesFixture() {
         UUID productId = UUID.randomUUID();
+        orderDb.seedProduct(productId, "12.5");
         inventoryDb.seedInventory(productId, 2);
 
         UUID orderId = UUID.fromString(
                 api.createOrder(UUID.randomUUID()).get("id").asText());
-        JsonNode withItem = api.addItem(orderId, productId, 3, "12.5");
+        JsonNode withItem = api.addItem(orderId, productId, 3);
         UUID orderItemId = UUID.fromString(
                 withItem.get("items").get(0).get("id").asText());
 

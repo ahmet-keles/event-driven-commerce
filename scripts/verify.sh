@@ -9,6 +9,7 @@ if [ -x /usr/libexec/java_home ]; then JAVA_HOME=$(/usr/libexec/java_home -v 21)
 id=$(pwd | cksum | cut -d' ' -f1)
 port=$((20000 + id % 10000)); url="http://localhost:$port"; name="verify-$id"
 kafka_address="127.0.0.1:$((10000 + id % 10000))"
+orders_db_port=$((30000 + id % 10000)); inventory_db_port=$((40000 + id % 9000))
 out="$PWD/target/verify"; mkdir -p "$out"; report="$out/report.md"
 export POSTGRES_DB=commerce POSTGRES_USER=commerce_user POSTGRES_PASSWORD=verify-only
 export INVENTORY_POSTGRES_DB=inventory INVENTORY_POSTGRES_USER=inventory_user INVENTORY_POSTGRES_PASSWORD=verify-only
@@ -27,8 +28,8 @@ x-app: &app
   command: ["java", "-jar", "/app.jar"]
   networks: [commerce]
 services:
-  postgres: { container_name: !reset null, ports: !reset [] }
-  inventory-postgres: { container_name: !reset null, ports: !reset [] }
+  postgres: { container_name: !reset null, ports: !override ["127.0.0.1:$orders_db_port:5432"] }
+  inventory-postgres: { container_name: !reset null, ports: !override ["127.0.0.1:$inventory_db_port:5432"] }
   payment-postgres: { container_name: !reset null, ports: !reset [] }
   kafka:
     container_name: !reset null
@@ -82,13 +83,44 @@ fail() { echo "FAILED: $1" | tee -a "$report" >&2; exit 1; }
 proof() { echo "- $1" | tee -a "$report"; }
 post() { curl -fsS -X POST "$url$1" -H 'Content-Type: application/json' -d "${2:-}"; }
 startup_limit=300
-product=22222222-2222-2222-2222-222222222222
+
+load_products() {
+  POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=$orders_db_port \
+    INVENTORY_POSTGRES_HOST=127.0.0.1 INVENTORY_POSTGRES_PORT=$inventory_db_port \
+    uv run python scripts/seed_catalog.py "$@"
+}
+read_catalog() { curl -fsS "$url/api/products" > "$out/products.json"; }
+check_listed() {
+  python3 - "$1" "$out/products.json" <<'P'
+import csv, json, sys
+from decimal import Decimal
+with open(sys.argv[1], encoding="utf-8-sig", newline="") as file:
+    expected = sorted((r["name"], Decimal(r["price"]), r["currency"]) for r in csv.DictReader(file))
+with open(sys.argv[2], encoding="utf-8") as file:
+    listed = sorted((p["name"], Decimal(str(p["price"])), p["currency"]) for p in json.load(file))
+if not expected or listed != expected:
+    sys.exit(f"The file has {len(expected)} products, the API lists {len(listed)}, and they are not the same")
+print(len(expected))
+P
+}
+find_product() {
+  python3 - "$1" "$out/products.json" <<'P'
+import json, sys
+from decimal import Decimal
+with open(sys.argv[2], encoding="utf-8") as file:
+    found = [p for p in json.load(file) if p["name"] == sys.argv[1]]
+if len(found) != 1:
+    sys.exit(f"The API lists {sys.argv[1]!r} {len(found)} times, expected once")
+print(found[0]["id"], f"{Decimal(str(found[0]['price'])):.2f}")
+P
+}
 
 place_order() {
-  local order
+  local order client_price=""
+  if [ -n "${2:-}" ]; then client_price=",\"unitPrice\":\"$2\""; fi
   order=$(post /api/orders '{"customerId":"11111111-1111-1111-1111-111111111111","currency":"USD"}' \
     | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
-  post "/api/orders/$order/items" "{\"productId\":\"$product\",\"quantity\":$1,\"unitPrice\":\"$2\"}" >/dev/null
+  post "/api/orders/$order/items" "{\"productId\":\"$product\",\"quantity\":$1$client_price}" >/dev/null
   post "/api/orders/$order/submit" >/dev/null
   echo "$order"
 }
@@ -166,19 +198,36 @@ wait_for_dead_letter() {
 echo "# Proof from the running services, $(date '+%Y-%m-%d %H:%M'), commit $(git rev-parse --short HEAD)" > "$report"
 echo "Starting everything, order API on $url ..."
 start_services
-stock "insert into inventory_items (product_id, available_quantity, reserved_quantity, version, updated_at) values ('$product', 100, 0, 0, now())"
 
-order=$(place_order 2 12.50); wait_for "$order" CONFIRMED/COMPLETED; wait_for_stock 98
+load_products
+read_catalog
+included=$(check_listed data/catalog.csv) || fail "the API does not list the products of data/catalog.csv"
+[ "$(stock "select count(*) from inventory_items")" = "$included" ] || fail "not every included product has stock"
+proof "The included data/catalog.csv was loaded. The API lists all $included products and each one has stock"
+
+cat > "$out/catalog.csv" <<'C'
+code,name,price,currency,stock
+VERIFY-1,Verify product,12.50,USD,100
+VERIFY-2,Other verify product,99.00,USD,5
+C
+load_products "$out/catalog.csv"
+read_catalog
+found=$(find_product "Verify product") || fail "the product from target/verify/catalog.csv is not in the catalog"
+product=${found% *}; price=${found#* }
+[ "$price" = 12.50 ] || fail "the catalog price is $price, expected 12.50"
+[ "$(available)" = 100 ] || fail "stock is $(available), expected 100"
+
+order=$(place_order 2); wait_for "$order" CONFIRMED/COMPLETED; wait_for_stock 98
 proof "A normal order was confirmed and paid. Stock went from 100 to 98"
 
-order=$(place_order 500 1.00); wait_for "$order" CANCELLED/NOT_STARTED; wait_for_stock 98
+order=$(place_order 500); wait_for "$order" CANCELLED/NOT_STARTED; wait_for_stock 98
 proof "An order for more than we have was cancelled. Stock stayed at 98"
 
-order=$(place_order 10 100.00); wait_for "$order" CANCELLED/FAILED; wait_for_stock 98
+order=$(place_order 80); wait_for "$order" CANCELLED/FAILED; wait_for_stock 98
 proof "A declined payment cancelled the order and gave the stock back (98 again)"
 
 dc kill -s SIGKILL payment-service >/dev/null 2>&1
-order=$(place_order 1 20.00); wait_for "$order" CONFIRMED/PENDING
+order=$(place_order 1); wait_for "$order" CONFIRMED/PENDING
 sleep 5
 [ "$(state "$order")" = CONFIRMED/PENDING ] || fail "order changed while payment-service was down"
 proof "payment-service was killed, then an order arrived. The order was accepted and waited, unpaid"
@@ -188,7 +237,7 @@ wait_for "$order" CONFIRMED/COMPLETED
 proof "payment-service came back and charged that order exactly once. Nothing was lost"
 
 payments "alter table payments rename to payments_broken" >/dev/null
-order=$(place_order 1 30.00); wait_for "$order" CONFIRMED/PENDING
+order=$(place_order 1); wait_for "$order" CONFIRMED/PENDING
 wait_for_dead_letter "$order"
 payments "alter table payments_broken rename to payments" >/dev/null
 [ "$(state "$order")" = CONFIRMED/PENDING ] || fail "order changed while its message was a dead letter"
@@ -200,4 +249,12 @@ wait_for "$order" CONFIRMED/COMPLETED; wait_for_stock 96
 dead_letters list > "$out/dead-letters-after.txt"
 if grep -q "$order" "$out/dead-letters-after.txt"; then fail "$dead_letter is still in the list after it was sent"; fi
 proof "The table came back and the tool sent the message back. The order was paid exactly once and left the list"
+
+order=$(place_order 2 0.01); wait_for "$order" CONFIRMED/COMPLETED; wait_for_stock 94
+expected=$(python3 -c 'import sys; from decimal import Decimal; print(2 * Decimal(sys.argv[1]))' "$price")
+[ "$(orders "select unit_price from order_items where order_id='$order'")" = "$price" ] || fail "the order does not have the catalog price"
+[ "$(orders "select total_amount from orders where id='$order'")" = "$expected" ] || fail "the order total is not $expected"
+charged=$(payments "select amount from payments where order_id='$order' and status='COMPLETED'")
+[ "$charged" = "$expected" ] || fail "the client was charged $charged, expected $expected"
+proof "A client sent a false price of 0.01. The order kept the catalog price of $price and $charged was charged for 2 items"
 echo "All real-app checks passed. Proof: target/verify/report.md"

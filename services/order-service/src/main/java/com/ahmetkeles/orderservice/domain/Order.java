@@ -93,13 +93,7 @@ public class Order {
      * exactly as they were.
      */
     public OrderItem addItem(UUID productId, int quantity, BigDecimal unitPrice) {
-        if (status != OrderStatus.PENDING) {
-            throw new OrderNotModifiableException(id, status);
-        }
-
-        if (submitted) {
-            throw new OrderNotModifiableException(id);
-        }
+        requireModifiable();
 
         OrderItem item = new OrderItem(productId, quantity, unitPrice, this);
 
@@ -108,6 +102,16 @@ public class Order {
         updatedAt = Instant.now();
 
         return item;
+    }
+
+    public void requireModifiable() {
+        if (status != OrderStatus.PENDING) {
+            throw new OrderNotModifiableException(id, status);
+        }
+
+        if (submitted) {
+            throw new OrderNotModifiableException(id);
+        }
     }
 
     /**

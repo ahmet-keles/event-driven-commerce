@@ -3,6 +3,7 @@ package com.ahmetkeles.orderservice.service;
 import com.ahmetkeles.orderservice.domain.Order;
 import com.ahmetkeles.orderservice.domain.OrderItem;
 import com.ahmetkeles.orderservice.domain.OrderStatus;
+import com.ahmetkeles.orderservice.domain.Product;
 import com.ahmetkeles.orderservice.outbox.OutboxEvent;
 import com.ahmetkeles.orderservice.outbox.OutboxEventRepository;
 import com.ahmetkeles.orderservice.outbox.event.OrderCancelledEvent;
@@ -10,11 +11,11 @@ import com.ahmetkeles.orderservice.outbox.event.OrderConfirmedEvent;
 import com.ahmetkeles.orderservice.outbox.event.OrderCreatedEvent;
 import com.ahmetkeles.orderservice.outbox.event.OrderItemAddedEvent;
 import com.ahmetkeles.orderservice.repository.OrderRepository;
+import com.ahmetkeles.orderservice.repository.ProductRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
-import java.math.BigDecimal;
 import java.util.UUID;
 
 @Service
@@ -27,15 +28,18 @@ public class OrderService {
     private static final String ORDER_CONFIRMED = "ORDER_CONFIRMED";
 
     private final OrderRepository orderRepository;
+    private final ProductRepository productRepository;
     private final OutboxEventRepository outboxEventRepository;
     private final ObjectMapper objectMapper;
 
     public OrderService(
             OrderRepository orderRepository,
+            ProductRepository productRepository,
             OutboxEventRepository outboxEventRepository,
             ObjectMapper objectMapper
     ) {
         this.orderRepository = orderRepository;
+        this.productRepository = productRepository;
         this.outboxEventRepository = outboxEventRepository;
         this.objectMapper = objectMapper;
     }
@@ -190,21 +194,25 @@ public class OrderService {
     }
 
     @Transactional
-    public Order addItem(
-            UUID orderId,
-            UUID productId,
-            int quantity,
-            BigDecimal unitPrice
-    ) {
+    public Order addItem(UUID orderId, UUID productId, int quantity) {
         Order order = findOrderWithItems(orderId);
-        OrderItem item = order.addItem(productId, quantity, unitPrice);
+        order.requireModifiable();
+
+        Product product = productRepository.findById(productId)
+                .orElseThrow(() -> new ProductNotFoundException(productId));
+
+        if (!product.getCurrency().equals(order.getCurrency())) {
+            throw new CurrencyMismatchException(orderId, productId);
+        }
+
+        OrderItem item = order.addItem(productId, quantity, product.getPrice());
 
         OrderItemAddedEvent event = new OrderItemAddedEvent(
                 order.getId(),
                 item.getId(),
                 productId,
                 quantity,
-                unitPrice,
+                item.getUnitPrice(),
                 order.getTotalAmount()
         );
 
