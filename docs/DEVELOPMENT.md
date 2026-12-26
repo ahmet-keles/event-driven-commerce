@@ -353,6 +353,8 @@ targeting `main`:
   reported — the workflow still fails if any service fails.
 - An independent `e2e` job that builds all three boot jars and runs the
   cross-service suite in `integration-tests/`.
+- An independent `python` job that runs `uv run ruff check .` and
+  `uv run pytest -q`, the same commands as `scripts/check.sh`.
 - `actions/setup-java@v4` with the Temurin distribution, `java-version: '21'`,
   and a per-job Maven cache: each matrix leg keys on its own service's
   `pom.xml`, and the `e2e` job keys on the `pom.xml` files of everything it

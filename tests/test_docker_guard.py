@@ -8,6 +8,7 @@ permissionDecisionReason is non-empty.
 """
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -25,6 +26,7 @@ def run_guard(payload):
         [sys.executable, str(GUARD)],
         check=False,
         input=json.dumps(payload),
+        env={**os.environ, "HOME": "/Users/ahmet"},
         capture_output=True,
         text=True,
         timeout=30,

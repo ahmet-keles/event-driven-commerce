@@ -11,7 +11,7 @@ exists in code. For the bigger picture see [ARCHITECTURE.md](ARCHITECTURE.md).
 | `order.events` | order-service | inventory-service (group `inventory-service`), payment-service (group `payment-service`) | 3 / 1 | order id |
 | `inventory.events` | inventory-service | order-service (group `order-service`) | 3 / 1 | order id |
 | `payment.events` | payment-service | order-service (group `order-service`) | 3 / 1 | order id |
-| `order.events.DLT`, `inventory.events.DLT`, `payment.events.DLT` | the consumer that exhausted retries on the source topic | operators (manual redrive) | producer-chosen partition | original record's key |
+| `order.events.DLT`, `inventory.events.DLT`, `payment.events.DLT` | the consumer that exhausted retries on the source topic | operators, through `scripts/dead_letters.py` | producer-chosen partition | original record's key |
 
 Topic names come from configuration (`app.kafka.*-events-topic`), not from
 constants in code. Each service declares its **outbound** topic as a
@@ -286,9 +286,48 @@ Failures are classified:
 | **Stale transition** | event for an order already terminal | No-op by domain guards; consumed successfully |
 
 A record on a DLT carries the original value verbatim plus the standard
-`kafka_dlt-*` headers naming its source; redrive is a manual, operational
-action. The end-to-end suite (`DeadLetterE2eTest`) pins this contract on both
+`kafka_dlt-*` headers naming its source. A person decides when to send it
+back, see [Dead letters](#dead-letters-list-and-send-back). The end-to-end suite (`DeadLetterE2eTest`) pins this contract on both
 directions of the loop.
+
+## Dead letters: list and send back
+
+`scripts/dead_letters.py` works on the three `.DLT` topics. It connects to
+`KAFKA_BOOTSTRAP_SERVERS`, default `localhost:29092`.
+
+```bash
+uv run python scripts/dead_letters.py list
+uv run python scripts/dead_letters.py send order.events.DLT/1/42
+```
+
+`list` shows every waiting message with its ID (`<topic>/<partition>/<offset>`),
+event type, order, failure time, the service that failed and the reason. It
+writes no messages and commits no offsets. On a Kafka that no consumer has used
+yet, it makes Kafka create its internal topic `__consumer_offsets`. The services
+normally create that topic anyway.
+
+`send` puts one message back on its original topic and partition with the same
+key and value. Fix the cause first. The copy carries a `dead-letter-id` header
+naming the dead letter it came from. `list` hides a dead letter when it finds
+that header on the original topic, and `send` refuses to send it again. The
+`kafka_dlt-*` headers are left off the copy, because they describe the old
+failure. Other headers are kept.
+
+- **"Result unknown"** means Kafka did not confirm the message within 30
+  seconds. It may or may not have arrived. Run `list` again: if the message is
+  gone from the list, it arrived. If it is still there, send it again.
+- **Both consumer groups of `order.events` get the message**,
+  `inventory-service` and `payment-service`, not only the one that failed. The
+  one that already processed it drops it by `eventId`, as long as that
+  `processed_events` row still exists (30 days by default).
+- **A malformed message fails again** and comes back as a new dead letter. The
+  tool never edits a message, so the code has to be fixed first.
+- **The mark lives as long as the copy on the original topic.** If Kafka's
+  retention deletes the copy before the dead letter, the dead letter shows up
+  in the list again.
+- **Send one message at a time.** Two people sending the same ID at the same
+  moment can both pass the check. The consumers then drop the duplicate by
+  `eventId`.
 
 ## Retention
 
