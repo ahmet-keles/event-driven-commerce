@@ -115,3 +115,25 @@ jobs:
 
       - name: Run Python tests
         run: uv run pytest -q
+
+  start:
+    name: start
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Verify Docker and pre-pull images
+        run: .github/scripts/prepare-docker.sh postgres:17-alpine apache/kafka:4.0.0 eclipse-temurin:21-jdk eclipse-temurin:21-jre
+
+      - name: Start everything with one command
+        run: bash scripts/verify-start.sh
+
+      - name: Show proof and logs
+        if: failure()
+        run: tail -n +1 target/verify-start/report.md target/verify-start/*.log

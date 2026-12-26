@@ -7,7 +7,8 @@ WORKDIR /workspace
 COPY mvnw pom.xml ./
 COPY .mvn .mvn
 COPY src src
-RUN --mount=type=cache,target=/root/.m2 \
+# WHY: without the lock, mvnw can start a Maven that a parallel build has only half copied.
+RUN --mount=type=cache,target=/root/.m2,sharing=locked \
     ./mvnw -B --no-transfer-progress -DskipTests package \
     && cp target/*.jar app.jar
 

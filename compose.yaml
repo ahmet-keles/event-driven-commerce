@@ -1,10 +1,10 @@
-# Local development infrastructure only.
+# Local development only: the databases, the broker and payment-service.
 #
-# order-service and inventory-service are run on the host (see
-# docs/DEVELOPMENT.md); this file provides the backing stores and the broker
-# they connect to over published ports, plus the payment-service container.
-# Variables come from `.env` (copy `.env.example`), which is the single
-# source of truth shared by Compose and the applications.
+# compose.override.yaml adds order-service and inventory-service, and plain
+# `docker compose` reads both files. To run those two on the host instead (see
+# docs/DEVELOPMENT.md), start this file alone: `docker compose -f compose.yaml`.
+# Variables have defaults for local use. Values in `.env` (copy
+# `.env.example`) replace them.
 #
 # Images are multi-arch (linux/amd64 + linux/arm64), so no `platform:` override
 # is needed on Apple Silicon.
@@ -18,11 +18,11 @@ services:
     container_name: commerce-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required - copy .env.example to .env}
-      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required - copy .env.example to .env}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required - copy .env.example to .env}
+      POSTGRES_DB: ${POSTGRES_DB:-commerce}
+      POSTGRES_USER: ${POSTGRES_USER:-commerce_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me}
     ports:
-      - "${POSTGRES_PORT:-5433}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     networks:
@@ -31,7 +31,7 @@ services:
       # Check over TCP rather than the unix socket: during initdb the bootstrap
       # server listens on the socket only, so a socket probe reports "ready"
       # before the database actually accepts client connections.
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U ${POSTGRES_USER:-commerce_user} -d ${POSTGRES_DB:-commerce}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -44,9 +44,9 @@ services:
     environment:
       POSTGRES_DB: ${INVENTORY_POSTGRES_DB:-inventory}
       POSTGRES_USER: ${INVENTORY_POSTGRES_USER:-inventory_user}
-      POSTGRES_PASSWORD: ${INVENTORY_POSTGRES_PASSWORD:?INVENTORY_POSTGRES_PASSWORD is required - copy .env.example to .env}
+      POSTGRES_PASSWORD: ${INVENTORY_POSTGRES_PASSWORD:-change_me}
     ports:
-      - "${INVENTORY_POSTGRES_PORT:-5434}:5432"
+      - "127.0.0.1:${INVENTORY_POSTGRES_PORT:-5434}:5432"
     volumes:
       - inventory_postgres_data:/var/lib/postgresql/data
     networks:
@@ -67,9 +67,9 @@ services:
     environment:
       POSTGRES_DB: ${PAYMENT_POSTGRES_DB:-payment}
       POSTGRES_USER: ${PAYMENT_POSTGRES_USER:-payment_user}
-      POSTGRES_PASSWORD: ${PAYMENT_POSTGRES_PASSWORD:?PAYMENT_POSTGRES_PASSWORD is required - copy .env.example to .env}
+      POSTGRES_PASSWORD: ${PAYMENT_POSTGRES_PASSWORD:-change_me}
     ports:
-      - "${PAYMENT_POSTGRES_PORT:-5435}:5432"
+      - "127.0.0.1:${PAYMENT_POSTGRES_PORT:-5435}:5432"
     volumes:
       - payment_postgres_data:/var/lib/postgresql/data
     networks:
@@ -93,7 +93,7 @@ services:
       PAYMENT_POSTGRES_PORT: 5432
       PAYMENT_POSTGRES_DB: ${PAYMENT_POSTGRES_DB:-payment}
       PAYMENT_POSTGRES_USER: ${PAYMENT_POSTGRES_USER:-payment_user}
-      PAYMENT_POSTGRES_PASSWORD: ${PAYMENT_POSTGRES_PASSWORD:?PAYMENT_POSTGRES_PASSWORD is required - copy .env.example to .env}
+      PAYMENT_POSTGRES_PASSWORD: ${PAYMENT_POSTGRES_PASSWORD:-change_me}
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
     depends_on:
       payment-postgres:
@@ -112,7 +112,7 @@ services:
     container_name: commerce-kafka
     restart: unless-stopped
     ports:
-      - "29092:29092"
+      - "127.0.0.1:29092:29092"
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
