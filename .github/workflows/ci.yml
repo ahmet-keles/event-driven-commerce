@@ -94,3 +94,24 @@ jobs:
       - name: Run end-to-end tests
         working-directory: integration-tests
         run: ./mvnw -B --no-transfer-progress test
+
+  python:
+    name: python
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Verify Docker and pre-pull test images
+        run: .github/scripts/prepare-docker.sh apache/kafka:4.0.0
+
+      - name: Run Python lint
+        run: uv run ruff check .
+
+      - name: Run Python tests
+        run: uv run pytest -q
