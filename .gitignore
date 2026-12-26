@@ -4,3 +4,5 @@
 **/target/
 # Python cache
 __pycache__/
+# Task files for /build
+.tasks/
