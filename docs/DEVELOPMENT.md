@@ -2,17 +2,20 @@
 
 Everything below reflects the current repository layout: three independent
 Maven projects under `services/`, a cross-service e2e module under
-`integration-tests/`, no root aggregator POM, and one `compose.yaml` for the
-shared infrastructure.
+`integration-tests/`, no root aggregator POM, and two Compose files that together
+start the whole shop.
 
 ## Requirements
 
+Docker is all you need to start the shop, and Git to clone it. The rest is for
+loading products, development and tests.
+
 | Requirement | Why |
 |---|---|
-| **Java 21** | All three services' `pom.xml` files set `<java.version>21</java.version>` and inherit the Spring Boot `4.1.1` parent, whose baseline is Java 21. The build will not run on an older JDK. |
-| **Docker** (Docker Desktop, Colima, or any Docker-API-compatible engine) | Runs PostgreSQL and Kafka locally via Compose, **and** is required for the test suites — the integration tests use Testcontainers and start real containers. |
-| **[uv](https://docs.astral.sh/uv/)** | Runs the Python scripts, such as the one that loads the products. |
+| **Docker** (Docker Desktop, Colima, or any Docker-API-compatible engine) | Builds and runs the whole shop via Compose, **and** is required for the test suites — the integration tests use Testcontainers and start real containers. |
 | **Git** | Source control. |
+| **[uv](https://docs.astral.sh/uv/)** | Runs the Python scripts, such as the one that loads the products, and is needed by `scripts/verify-start.sh`. |
+| **Java 21** | Only for running a service or the Java tests on the host. All three services' `pom.xml` files set `<java.version>21</java.version>` and inherit the Spring Boot `4.1.1` parent, whose baseline is Java 21. The build will not run on an older JDK. |
 
 No local Maven installation is needed: use the `./mvnw` wrapper inside each
 service directory.
@@ -20,85 +23,121 @@ service directory.
 Check your toolchain:
 
 ```bash
-java -version    # must report 21 (or the JDK your JAVA_HOME points at)
 docker info      # must succeed; the daemon has to be running
+uv --version     # for the Python scripts
+java -version    # for host runs and Java tests: must report 21 (or the JDK your JAVA_HOME points at)
 ```
+
+On Windows, a clone made before the `.gitattributes` files were added to
+inventory-service and payment-service can still have `mvnw` files with Windows
+line endings, which break the image build. After you pull, delete
+`services/inventory-service/mvnw` and `services/payment-service/mvnw`, then run
+`git checkout -- services/inventory-service/mvnw services/payment-service/mvnw`.
 
 ## Repository layout
 
 ```
-compose.yaml                    postgres, inventory-postgres, payment-postgres, kafka
-.env.example                    template for local secrets/config
-.github/workflows/ci.yml        CI: all service suites + e2e on Java 21
+compose.yaml                    postgres, inventory-postgres, payment-postgres, kafka, payment-service
+compose.override.yaml           adds order-service and inventory-service
+.env.example                    the Compose defaults, to copy and change
+.github/workflows/ci.yml        CI: service suites, e2e, Python checks, one-command start
 data/catalog.csv                the included products
 docs/                           this documentation
+integration-tests/              cross-service e2e suite
 scripts/seed_catalog.py         loads products and stock from a CSV file
+scripts/verify-start.sh         proves that a fresh copy starts with one command
 services/order-service/         Spring Boot app, REST API + Kafka
 services/inventory-service/     Spring Boot app, Kafka only (no HTTP)
 services/payment-service/       Spring Boot app, Kafka only (no HTTP)
 ```
 
-## 1. Configure environment variables
+## 1. Environment variables (optional)
+
+You can skip this step to start the shop: Compose has a default for every value
+it needs. Create a `.env` file when you want other values, load products, or run
+a service on the host:
 
 ```bash
 cp .env.example .env
 ```
 
-Fill in real local values. `.env` is the single source of truth shared by
-Docker Compose (which reads it from the repository root automatically) and by
-the services when you run them on the host. Every variable in
-`.env.example` is listed below:
+The values in `.env.example` are the same as the Compose defaults. Compose reads
+`.env` from the repository root by itself, and its values replace the defaults.
+Services on the host and the Python scripts do not open `.env`. Load it into your
+terminal for them, as shown in the steps below.
 
-| Variable | Used by | Behavior if unset |
-|---|---|---|
-| `POSTGRES_DB` | compose `postgres`, order-service | **Compose fails fast** (`:?` guard); order-service has no default either |
-| `POSTGRES_USER` | compose `postgres`, order-service | **Compose fails fast**; no default |
-| `POSTGRES_PASSWORD` | compose `postgres`, order-service | **Compose fails fast**; no default |
-| `POSTGRES_HOST` | order-service | `127.0.0.1` |
-| `POSTGRES_PORT` | compose host port mapping, order-service | `5433` on both sides |
-| `INVENTORY_POSTGRES_DB` | compose `inventory-postgres`, inventory-service | `inventory` |
-| `INVENTORY_POSTGRES_USER` | compose `inventory-postgres`, inventory-service | `inventory_user` |
-| `INVENTORY_POSTGRES_PASSWORD` | compose `inventory-postgres`, inventory-service | **Compose fails fast**; no default |
-| `INVENTORY_POSTGRES_HOST` | inventory-service | `127.0.0.1` |
-| `INVENTORY_POSTGRES_PORT` | compose host port mapping, inventory-service | `5434` on both sides |
-| `PAYMENT_POSTGRES_DB` | compose `payment-postgres`, payment-service | `payment` |
-| `PAYMENT_POSTGRES_USER` | compose `payment-postgres`, payment-service | `payment_user` |
-| `PAYMENT_POSTGRES_PASSWORD` | compose `payment-postgres`, payment-service | **Compose fails fast**; no default |
-| `PAYMENT_POSTGRES_HOST` | payment-service on the host | `127.0.0.1` |
-| `PAYMENT_POSTGRES_PORT` | compose host port mapping | `5435` on both sides |
-| `KAFKA_BOOTSTRAP_SERVERS` | all services | `localhost:29092` |
+| Variable | Used for | Default in Compose | Default on the host |
+|---|---|---|---|
+| `POSTGRES_DB` | order database | `commerce` | **none, must be set** |
+| `POSTGRES_USER` | order database | `commerce_user` | **none, must be set** |
+| `POSTGRES_PASSWORD` | order database | `change_me` | **none, must be set** |
+| `POSTGRES_HOST` | order database | not used | `127.0.0.1` |
+| `POSTGRES_PORT` | order database, published port | `5433` | `5433` |
+| `INVENTORY_POSTGRES_DB` | inventory database | `inventory` | `inventory` |
+| `INVENTORY_POSTGRES_USER` | inventory database | `inventory_user` | `inventory_user` |
+| `INVENTORY_POSTGRES_PASSWORD` | inventory database | `change_me` | **none, must be set** |
+| `INVENTORY_POSTGRES_HOST` | inventory database | not used | `127.0.0.1` |
+| `INVENTORY_POSTGRES_PORT` | inventory database, published port | `5434` | `5434` |
+| `PAYMENT_POSTGRES_DB` | payment database | `payment` | `payment` |
+| `PAYMENT_POSTGRES_USER` | payment database | `payment_user` | `payment_user` |
+| `PAYMENT_POSTGRES_PASSWORD` | payment database | `change_me` | **none, must be set** |
+| `PAYMENT_POSTGRES_HOST` | payment database | not used | `127.0.0.1` |
+| `PAYMENT_POSTGRES_PORT` | payment database, published port | `5435` | `5435` |
+| `ORDER_SERVICE_PORT` | order API, published port | `8080` | not used, the service listens on `8080` |
+| `KAFKA_BOOTSTRAP_SERVERS` | Kafka address | not used | `localhost:29092` |
 
-The three passwords/identities marked *fails fast* use Compose's
-`${VAR:?message}` form, so `docker compose up` stops with a readable error
-instead of starting a half-configured database. Everything else uses
-`${VAR:-default}`, so the values above apply when the variable is absent.
-Changing `POSTGRES_PORT` or `INVENTORY_POSTGRES_PORT` moves both the published
-container port and the service's JDBC URL, keeping them in step.
+"On the host" means a service started with `./mvnw`, or a Python script. Each
+service needs only the variables of its own database, plus Kafka.
+`scripts/seed_catalog.py` needs those of the order and inventory databases.
+
+The containers always reach each other by service name and internal port, for
+example `postgres:5432` and `kafka:9092`. So the `*_HOST` variables and
+`KAFKA_BOOTSTRAP_SERVERS` change nothing inside Docker, and the `*_PORT` variables
+change only the port on your computer.
+
+A database keeps the name, user and password it was created with. If you change
+them in `.env` later, the services can no longer connect. Put the old values
+back, or run `docker compose down -v` and start again. **That deletes all data.**
 
 `.env` is git-ignored — never commit it.
 
-## 2. Start the infrastructure
+## 2. Start the shop
 
 ```bash
 docker compose up -d --wait
 ```
 
-`--wait` blocks until the three PostgreSQL containers and Kafka pass their
-healthchecks and the payment-service container is **running** — payment-service
-deliberately has no healthcheck (it exposes no HTTP surface to probe), so
-`--wait` does **not** prove its Spring application is ready. The databases you
-connect to next never race `initdb`; for payment-service, confirm readiness
-with `docker compose logs -f payment-service` and wait for
-`Started PaymentServiceApplication`. The command starts the containers below on
-the `commerce-net` bridge network, all with `restart: unless-stopped`:
+This starts all three services, Kafka and the three databases. The first run
+downloads the base images and builds the service images, so it takes longer. The
+jars are built inside the images, so Java is not needed. After you change or pull
+service code, add `--build`: Compose does not rebuild an existing image by itself.
+
+`docker compose` reads `compose.yaml` and `compose.override.yaml` together. The
+containers below run on the `commerce-net` bridge network, all with
+`restart: unless-stopped`:
 
 | Compose service | Container | Host port | Healthcheck |
 |---|---|---|---|
 | `postgres` | `commerce-postgres` | `${POSTGRES_PORT:-5433}` → 5432 | `pg_isready` over TCP, 15 s start period |
 | `inventory-postgres` | `commerce-inventory-postgres` | `${INVENTORY_POSTGRES_PORT:-5434}` → 5432 | `pg_isready` over TCP, 15 s start period |
 | `payment-postgres` | `commerce-payment-postgres` | `${PAYMENT_POSTGRES_PORT:-5435}` → 5432 | `pg_isready` over TCP, 15 s start period |
-| `payment-service` | `commerce-payment-service` | — (no HTTP surface) | none — gated by `depends_on: service_healthy` on `payment-postgres` and `kafka` |
 | `kafka` | `commerce-kafka` | `29092` (EXTERNAL listener) | `kafka-broker-api-versions.sh`, 30 s start period |
+| `order-service` | `commerce-order-service` | `${ORDER_SERVICE_PORT:-8080}` → 8080 | `/actuator/health`, 40 s start period |
+| `inventory-service` | `commerce-inventory-service` | — (no HTTP surface) | none |
+| `payment-service` | `commerce-payment-service` | — (no HTTP surface) | none |
+
+All published ports listen only on this computer (`127.0.0.1`). Each service
+starts after its own database and Kafka are healthy.
+
+`--wait` returns when the databases, Kafka and order-service are healthy and the
+other two containers are **running**. inventory-service and payment-service have
+no HTTP surface to probe, so `--wait` does **not** prove that they are ready.
+Look at their logs for `Started InventoryServiceApplication` and
+`Started PaymentServiceApplication`:
+
+```bash
+docker compose logs inventory-service payment-service
+```
 
 The PostgreSQL healthchecks probe `127.0.0.1:5432` rather than the unix socket
 on purpose: during `initdb` the bootstrap server listens on the socket only, so
@@ -122,29 +161,19 @@ docker compose ps          # includes each container's health status
 docker compose logs -f kafka
 ```
 
-## 3. Run order-service
+## 3. Use the order API
 
-```bash
-cd services/order-service
-
-set -a
-source ../../.env
-set +a
-
-./mvnw spring-boot:run
-```
-
-Flyway applies the migrations on startup and Hibernate validates the mappings against
-the result. The API listens on `http://localhost:8080`.
+The API listens on `http://localhost:8080`, or on your `ORDER_SERVICE_PORT` if you
+set one for Docker.
 
 Health check:
 
 ```bash
 curl http://localhost:8080/actuator/health
-# {"status":"UP"}
+# says "status":"UP"
 ```
 
-Exercise the API. First start inventory-service (step 4) and
+Exercise the API. A new shop has no products, so first
 [load the product catalog](#load-the-product-catalog):
 
 ```bash
@@ -184,12 +213,26 @@ CANCELLED with `paymentStatus` FAILED (charge declined — the compensation
 also releases the reserved stock), or CANCELLED if inventory could not be
 reserved at all.
 
-## 4. Run inventory-service
+## 4. Run order-service and inventory-service on the host
 
-In a second terminal:
+This is for development. It needs Java 21 and a `.env` file
+([step 1](#1-environment-variables-optional)). Stop the full stack first, then
+start only the databases, Kafka and payment-service:
 
 ```bash
-cd services/inventory-service
+docker compose down
+docker compose -f compose.yaml up -d --wait
+```
+
+Do not skip `docker compose down`. The second command does not stop the
+order-service and inventory-service containers. Both copies of order-service would
+then want port `8080`, and both copies of each service would share one Kafka
+consumer group, so each copy would get only part of the messages.
+
+Start order-service from the repository root:
+
+```bash
+cd services/order-service
 
 set -a
 source ../../.env
@@ -198,20 +241,28 @@ set +a
 ./mvnw spring-boot:run
 ```
 
-This service has **no HTTP endpoint and no actuator** — it is a Kafka
-consumer/publisher process. Verify it by watching its log (`Reserved inventory
-for order …`) or by querying its database.
+Start inventory-service the same way in a second terminal, from
+`services/inventory-service`.
+
+Flyway applies the migrations on startup and Hibernate validates the mappings against
+the result.
+
+inventory-service has **no HTTP endpoint and no actuator** — it is a Kafka
+consumer/publisher process. Verify it by watching its log (`Processed inventory
+reservation for order …`) or by querying its database.
+
+To go back, stop both services with Ctrl+C and run `docker compose up -d --wait`.
+
+To run only one of the two on the host, keep the full stack and stop just its
+container, for example `docker compose stop order-service`. Then start that
+service with `./mvnw` as above.
 
 ## 5. payment-service
 
-Unlike the other two services, payment-service **runs as a Compose container by
-default** — `docker compose up -d --wait` builds it from
-`services/payment-service/Dockerfile` (multi-stage: the boot jar is built
-inside the image, so no host toolchain is involved) and starts it once
-`payment-postgres` and `kafka` are healthy. Inside the network it talks to
-`payment-postgres:5432` and the broker's internal listener `kafka:9092`;
-the `PAYMENT_POSTGRES_*` variables from `.env` apply to both the container
-and a host run.
+payment-service is in `compose.yaml`, so it runs as a container in both setups
+above. Inside the network it talks to `payment-postgres:5432` and the broker's
+internal listener `kafka:9092`. The database name, user and password from `.env`
+apply to both the container and a host run.
 
 For a faster dev loop you can run it on the host instead — stop the container
 first so two instances don't compete in the same consumer group:
@@ -254,14 +305,16 @@ The catalog is the list of products the shop sells. Name, price and currency are
 in the `products` table of the order database. Stock is in the `inventory_items`
 table of the inventory database. One script fills both from a CSV file.
 
-A new owner starts with empty databases: no products and no stock. Start
-order-service and inventory-service once first, because they create the tables.
+A new shop starts with empty databases: no products and no stock. The services
+create the tables when they start, so [start the shop](#2-start-the-shop) first.
 
 The script reads the same `POSTGRES_*` and `INVENTORY_POSTGRES_*` variables as
 the services. It does not open `.env` itself, so load that file into your
 terminal first. From the repository root:
 
 ```bash
+cp .env.example .env   # only if you have no .env yet
+
 set -a
 source .env
 set +a
@@ -272,6 +325,10 @@ uv run python scripts/seed_catalog.py
 This loads `data/catalog.csv`, a set of invented products in USD. Some cost
 1000.00 or more, so you can see a declined payment. One has no stock left, so you
 can see a cancelled order.
+
+If the script says that a table does not exist, inventory-service is still
+starting. Wait until its log says `Started InventoryServiceApplication`, then run
+the script again.
 
 ### Use your own products
 
@@ -330,9 +387,12 @@ stock row.
 
 ## Inspecting state
 
+These commands use the default database names and users. Change them if your
+`.env` has other values.
+
 ```bash
 # orders and their outbox
-docker exec -it commerce-postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+docker exec -it commerce-postgres psql -U commerce_user -d commerce \
   -c "SELECT id, status, total_amount FROM orders ORDER BY created_at DESC LIMIT 5;" \
   -c "SELECT event_type, published_at FROM outbox_events ORDER BY occurred_at DESC LIMIT 10;"
 
@@ -351,6 +411,27 @@ docker exec -it commerce-kafka \
   /opt/kafka/bin/kafka-console-consumer.sh \
   --bootstrap-server localhost:9092 --topic order.events --from-beginning
 ```
+
+## Check the one-command start
+
+```bash
+bash scripts/verify-start.sh
+```
+
+It copies the project without `.env` and without built jars, like a fresh clone,
+and starts everything with `docker compose up -d --wait`. It needs Docker and uv.
+It uses its own container names, volumes and ports, so it does not touch your
+running shop, and it removes them at the end. It proves that:
+
+- Compose works without `.env`, and values from `.env` replace the defaults
+- all published ports are limited to `127.0.0.1`
+- `scripts/seed_catalog.py` loads `data/catalog.csv` into the new shop
+- an order for a product from that file is confirmed and paid at the catalog
+  price, and the stock goes down
+- an order for more than the stock is cancelled, and the stock stays the same
+
+The proof is in `target/verify-start/report.md`. The `start` job on GitHub runs the
+same script on every pull request into `main`.
 
 ## Running the test suites
 
@@ -416,8 +497,9 @@ Run a single class or method with the Surefire filter:
   `docker pull postgres:17-alpine && docker pull apache/kafka:4.0.0`
   (plus `docker pull eclipse-temurin:21-jre` for the e2e suite).
 - *Port conflicts* — Testcontainers uses random host ports and does not clash
-  with the Compose stack; conflicts on `5433`/`5434`/`29092` come from another
-  Compose stack or a local PostgreSQL/Kafka install.
+  with the Compose stack; conflicts on `5433`/`5434`/`5435`/`8080`/`29092` come
+  from another Compose stack, a service on the host, or a local PostgreSQL/Kafka
+  install.
 
 ## Continuous integration
 
@@ -432,26 +514,31 @@ targeting `main`:
   cross-service suite in `integration-tests/`.
 - An independent `python` job that runs `uv run ruff check .` and
   `uv run pytest -q`, the same commands as `scripts/check.sh`.
-- `actions/setup-java@v4` with the Temurin distribution, `java-version: '21'`,
-  and a per-job Maven cache: each matrix leg keys on its own service's
-  `pom.xml`, and the `e2e` job keys on the `pom.xml` files of everything it
+- An independent `start` job that installs uv and runs
+  `scripts/verify-start.sh` ([what it proves](#check-the-one-command-start)). If
+  it fails, the job prints the proof and the logs.
+- In the matrix and `e2e` jobs, `actions/setup-java@v4` with the Temurin
+  distribution, `java-version: '21'`, and a per-job Maven cache: each matrix leg
+  keys on its own service's `pom.xml`, and the `e2e` job keys on the `pom.xml` files of everything it
   builds — the three services and the e2e module. Cache entries are immutable per
   key, so jobs that run in parallel deliberately do not share a key.
 - `.github/scripts/prepare-docker.sh` before the tests: fails fast with a
   readable error when the Docker daemon is unusable, logs the daemon's version
-  and API range, and pre-pulls the test images with retries so a registry
+  and API range, and pre-pulls the images with retries so a registry
   hiccup or Docker Hub rate limit surfaces as an attributed pull failure
   instead of a Testcontainers startup error buried in a test log.
 - `./mvnw -B --no-transfer-progress test` in the module directory — the same
   command you run locally.
-- 30-minute timeout per job and read-only `contents` permission.
+- 30-minute timeout per job, 45 minutes for `start`, and read-only `contents`
+  permission.
 
 No further Docker setup is needed: `ubuntu-latest` runners ship with a running
 Docker daemon, which is all Testcontainers requires to start the PostgreSQL and
-Kafka containers. CI does **not** use `compose.yaml` or `.env`.
+Kafka containers. Only the `start` job uses the Compose files. No job needs a
+`.env` file.
 
-Because CI runs exactly the local command, a green `./mvnw test` in each
-service directory is a reliable predictor of a green pipeline.
+CI runs the same commands you run locally, so a green `./mvnw test` in each
+service directory is a reliable predictor of green service jobs.
 
 ## Building without tests
 
@@ -469,7 +556,7 @@ main Docker containers and their data. Read-only commands such as `docker ps`
 still work.
 
 Agents test with a separate Compose project, for example `-p commerce-check`.
-`compose.yaml` sets fixed container names, ports and a network name, so a second
+The Compose files set fixed container names, ports and a network name, so a second
 project also needs an override file that changes them. `scripts/verify.sh` shows
 how.
 

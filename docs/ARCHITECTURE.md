@@ -55,21 +55,21 @@ mechanics.
 
 | Component | Image / module | Local endpoint | Notes |
 |---|---|---|---|
-| order-service | `services/order-service` | `http://localhost:8080` | Spring MVC REST API + Actuator (`health`, `info`); run on the host |
-| inventory-service | `services/inventory-service` | none | No web dependency; Kafka consumer/publisher process; run on the host |
+| order-service | `services/order-service` | `http://localhost:8080` | Spring MVC REST API + Actuator (`health`, `info`); runs as a Compose container built from its `Dockerfile` |
+| inventory-service | `services/inventory-service` | none | No web dependency; Kafka consumer/publisher process; runs as a Compose container built from its `Dockerfile` |
 | payment-service | `services/payment-service` | none | No web dependency; runs as a Compose container built from its `Dockerfile` |
-| PostgreSQL (orders) | `postgres:17-alpine` | `localhost:${POSTGRES_PORT:-5433}` | Compose service `postgres`; credentials required from `.env`; `pg_isready` healthcheck |
+| PostgreSQL (orders) | `postgres:17-alpine` | `localhost:${POSTGRES_PORT:-5433}` | Compose service `postgres`; credentials have local defaults that `.env` can replace; `pg_isready` healthcheck |
 | PostgreSQL (inventory) | `postgres:17-alpine` | `localhost:${INVENTORY_POSTGRES_PORT:-5434}` | Compose service `inventory-postgres`; `pg_isready` healthcheck |
 | PostgreSQL (payment) | `postgres:17-alpine` | `localhost:${PAYMENT_POSTGRES_PORT:-5435}` | Compose service `payment-postgres`; `pg_isready` healthcheck |
 | Kafka | `apache/kafka:4.0.0` | `localhost:29092` | Compose service `kafka`, single-node KRaft (broker + controller), 3 default partitions, broker-API healthcheck |
 
 All Compose services join one bridge network and use
-`restart: unless-stopped`. The databases and Kafka declare healthchecks;
-payment-service deliberately does not (it exposes nothing to probe), so
-`docker compose up -d --wait` returns once those healthchecks pass and the
-payment-service container is running — its Spring application's readiness is
-confirmed from its logs, not by `--wait`. See
-[DEVELOPMENT.md](DEVELOPMENT.md#2-start-the-infrastructure).
+`restart: unless-stopped`. The databases, Kafka and order-service declare
+healthchecks; inventory-service and payment-service deliberately do not (they
+expose nothing to probe), so `docker compose up -d --wait` returns once those
+healthchecks pass and the other two containers are running — the readiness of
+their Spring applications is confirmed from their logs, not by `--wait`. See
+[DEVELOPMENT.md](DEVELOPMENT.md#2-start-the-shop).
 
 All three services are built on the Spring Boot `4.1.1` parent with
 `<java.version>21</java.version>`, use Flyway for schema migrations, and run

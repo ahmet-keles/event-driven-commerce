@@ -23,8 +23,8 @@ with transactional outboxes, idempotent consumers, and compensating actions.
 - **inventory-service** — Kafka-only. Reserves stock per order item
   (optimistically locked, idempotent), reports success or failure as events,
   and **releases reservations** when an order cancels.
-- **payment-service** — Kafka-only, runs as a Compose container. Charges
-  confirmed orders through a **simulated, deterministic gateway**: amounts
+- **payment-service** — Kafka-only. Charges confirmed orders through a
+  **simulated, deterministic gateway**: amounts
   **below 1000.00 approve**, amounts **at or above 1000.00 decline**. Emits
   `PAYMENT_COMPLETED` / `PAYMENT_FAILED`; a decline cancels the order and the
   reserved stock is returned.
@@ -87,60 +87,62 @@ reservation to the available pool, exactly once.
 
 ## Local Development
 
-Full instructions, including environment variables, loading products, and
-inspecting state, are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+Full instructions, including environment variables, loading products,
+developing on the host, and inspecting state, are in
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ### Requirements
 
-- Java 21
-- [uv](https://docs.astral.sh/uv/) (runs the Python scripts)
-- Docker (required both for the local stack and for the Testcontainers-based tests)
-- Git
+To start the shop:
 
-### Start the infrastructure
+- Docker
+- Git, to clone the repository
 
-```bash
-cp .env.example .env          # then fill in your local values
-docker compose up -d --wait   # three databases, kafka, payment-service
-```
+For more than that:
 
-`--wait` returns once the database and Kafka healthchecks pass and the
-payment-service container is running (it has no healthcheck by design — watch
-its logs for application readiness; the container is built from
-`services/payment-service/Dockerfile` on first use). Data lives in named
-volumes and survives `docker compose down`; use `down -v` to wipe it.
+- [uv](https://docs.astral.sh/uv/) runs the Python scripts, such as the one that
+  loads the products
+- Java 21 runs the services on the host and the Java tests
 
-The databases publish on `POSTGRES_PORT` (default `5433`),
-`INVENTORY_POSTGRES_PORT` (default `5434`), and `PAYMENT_POSTGRES_PORT`
-(default `5435`); Kafka's external listener is on `29092`.
-
-### Run order-service and inventory-service on the host
+### Start the shop
 
 ```bash
-cd services/order-service      # same pattern for services/inventory-service
-
-set -a
-source ../../.env
-set +a
-
-./mvnw spring-boot:run
+docker compose up -d --wait
 ```
 
-payment-service already runs as a Compose container; inventory-service and
-payment-service have no HTTP endpoints — follow their logs. Verify
-order-service with:
+This starts all three services, Kafka and the three databases. No `.env` file is
+needed. The first run builds the images, so it takes longer. The order API is
+then on `http://localhost:8080`:
 
 ```bash
-curl http://localhost:8080/actuator/health   # {"status":"UP"}
+curl http://localhost:8080/actuator/health   # says "status":"UP"
 ```
+
+`--wait` proves that the databases, Kafka and order-service are healthy.
+inventory-service and payment-service have no health check, so look at their
+logs:
+
+```bash
+docker compose logs inventory-service payment-service
+```
+
+All published ports listen only on this computer (`127.0.0.1`): `8080` for the
+order API, `5433`, `5434` and `5435` for the databases, and `29092` for Kafka. To
+change a port, a name or a password, see
+[Environment variables](docs/DEVELOPMENT.md#1-environment-variables-optional).
+
+Data lives in named volumes and survives `docker compose down`.
+`docker compose down -v` deletes it.
 
 ### Load the products
 
-A new shop starts with empty databases: no products and no stock. Start
-order-service and inventory-service once, so they create their tables. Then run
-this from the repository root:
+A new shop starts with no products and no stock. Loading them needs uv and the
+variables from `.env`. The values in `.env.example` are the same as the Compose
+defaults. Run this from the repository root:
 
 ```bash
+cp .env.example .env   # only if you have no .env yet
+
 set -a
 source .env
 set +a
@@ -179,6 +181,13 @@ Once inventory reserves every item the order confirms, payment runs (a total
 below 1000.00 → approved; 1000.00+ → declined and the order cancels with its
 stock released).
 
+### Develop on the host
+
+You can run order-service and inventory-service with `./mvnw` instead, and keep
+the rest in Docker. Stop the full stack first, so there is only one copy of each
+service. The steps are in
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#4-run-order-service-and-inventory-service-on-the-host).
+
 ### Run the tests
 
 Docker must be running — the integration tests start real PostgreSQL and Kafka
@@ -197,13 +206,13 @@ PostgreSQL instances — see
 [integration-tests/README.md](integration-tests/README.md).
 
 All four suites run in CI (`.github/workflows/ci.yml`) on Java 21, on every
-push to `main` and every pull request.
+push to `main` and every pull request into `main`. So does
+`scripts/verify-start.sh`, which proves that a fresh copy starts with one command
+and can sell a product from the catalog.
 
 ## Project Status
 
 v1.0 — the order → inventory → payment saga is complete and tested end to
-end. Local deployment is hybrid: Docker Compose runs Kafka, the three
-PostgreSQL databases, and payment-service, while order-service and
-inventory-service run on the host via `./mvnw spring-boot:run`. Natural next
-steps: a notification service, metrics/tracing beyond Actuator health, and
-cloud deployment.
+end. One Docker Compose command starts all three services, Kafka, and the three
+PostgreSQL databases on your computer. Natural next steps: a notification
+service, metrics/tracing beyond Actuator health, and cloud deployment.
