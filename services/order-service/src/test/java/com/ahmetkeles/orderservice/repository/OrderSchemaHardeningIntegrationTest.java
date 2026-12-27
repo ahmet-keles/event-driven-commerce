@@ -3,6 +3,8 @@ package com.ahmetkeles.orderservice.repository;
 import com.ahmetkeles.orderservice.PostgreSQLIntegrationTest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -14,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -120,6 +123,25 @@ class OrderSchemaHardeningIntegrationTest extends PostgreSQLIntegrationTest {
                 () -> insertOrder(overrides));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "NOT_STARTED", "PENDING", "COMPLETED", "FAILED", "NOT_REQUIRED"})
+    void knownPaymentStatusIsAccepted(String paymentStatus) {
+        UUID orderId = UUID.randomUUID();
+        insertOrder(Map.of("id", orderId));
+
+        assertDoesNotThrow(() -> updatePaymentStatus(orderId, paymentStatus));
+    }
+
+    @Test
+    void unknownPaymentStatusIsRejected() {
+        UUID orderId = UUID.randomUUID();
+        insertOrder(Map.of("id", orderId));
+
+        assertThrows(DataIntegrityViolationException.class,
+                () -> updatePaymentStatus(orderId, "REFUNDED"));
+    }
+
     // -- order_items ----------------------------------------------------------
 
     @Test
@@ -206,6 +228,11 @@ class OrderSchemaHardeningIntegrationTest extends PostgreSQLIntegrationTest {
                 row.get("total_amount"), row.get("currency"),
                 row.get("created_at"), row.get("updated_at"),
                 row.get("version"));
+    }
+
+    private void updatePaymentStatus(UUID orderId, String paymentStatus) {
+        jdbcTemplate.update("UPDATE orders SET payment_status = ? WHERE id = ?",
+                paymentStatus, orderId);
     }
 
     private void insertItem(UUID orderId, int quantity, BigDecimal unitPrice) {

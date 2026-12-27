@@ -48,7 +48,7 @@ public class OrderController {
         return OrderResponse.from(orderService.addItem(
                 orderId,
                 request.productId(),
-                request.quantity()
+                request.quantity().intValueExact()
         ));
     }
 }

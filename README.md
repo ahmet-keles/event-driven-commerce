@@ -53,7 +53,8 @@ An order confirms only when the client has **explicitly submitted it** and
 every item is reserved — a fast reservation can never confirm an order that is
 still being assembled. Every cancellation (reservation failure or payment
 decline) triggers compensation: inventory-service returns each still-held
-reservation to the available pool, exactly once.
+reservation to the available pool, exactly once. An order with a total of 0
+confirms without a payment.
 
 ## Reliability patterns
 
@@ -175,7 +176,7 @@ The server takes the price from the catalog. An unknown product is refused with
 
 Once inventory reserves every item the order confirms, payment runs (a total
 below 1000.00 → approved; 1000.00+ → declined and the order cancels with its
-stock released).
+stock released). An order with a total of 0 confirms without a payment.
 
 ### Develop on the host
 
@@ -190,7 +191,7 @@ Docker must be running — the integration tests start real PostgreSQL and Kafka
 containers via Testcontainers.
 
 ```bash
-(cd services/order-service && ./mvnw test)        # 235 tests
+(cd services/order-service && ./mvnw test)        # 273 tests
 (cd services/inventory-service && ./mvnw test)    # 99 tests
 (cd services/payment-service && ./mvnw test)      # 73 tests
 ```

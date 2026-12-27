@@ -200,11 +200,12 @@ curl -s http://localhost:8080/api/orders/<ORDER_ID>
 ```
 
 You send only the product and the quantity. The server takes the price from the
-catalog and ignores a `unitPrice` in the request. Two requests are refused, and
+catalog and ignores a `unitPrice` in the request. These requests are refused, and
 the order stays as it was:
 
 - a product that is not in the catalog: `404 product_not_found`
 - a product in another currency than the order: `409 currency_mismatch`
+- a quantity that is not a whole number above 0, such as `1.5`: `400 validation_error`
 
 An order is confirmed only once it has been **submitted and every item is
 reserved** — inventory reservation alone never confirms it; whichever of the
@@ -212,9 +213,19 @@ two happens last performs the transition. Confirmation then publishes
 `ORDER_CONFIRMED` and starts the payment leg. If the charge is approved,
 `status` stays CONFIRMED. If it is declined, `status` becomes CANCELLED and the
 reserved stock is released. `status` is also CANCELLED if inventory could not be
-reserved at all. The response does not include the payment result: CONFIRMED can
-mean the charge is still pending, and CANCELLED does not say why. To see the
-result, [look in the payment database](#inspecting-state).
+reserved at all.
+
+`paymentStatus` in the response shows the payment:
+
+- `NOT_STARTED`: the order is not confirmed yet, or it was cancelled before the
+  payment
+- `PENDING`: the order is confirmed and the charge is not finished
+- `COMPLETED`: the charge was approved
+- `FAILED`: the charge was declined
+- `NOT_REQUIRED`: the total is 0. The order is confirmed without a charge, and no
+  `ORDER_CONFIRMED` is published
+
+To see the charge itself, [look in the payment database](#inspecting-state).
 
 ## 4. Run order-service and inventory-service on the host
 
