@@ -209,11 +209,12 @@ the order stays as it was:
 An order is confirmed only once it has been **submitted and every item is
 reserved** — inventory reservation alone never confirms it; whichever of the
 two happens last performs the transition. Confirmation then publishes
-`ORDER_CONFIRMED` and starts the payment leg, so the state you read back
-settles as CONFIRMED with `paymentStatus` COMPLETED (charge approved),
-CANCELLED with `paymentStatus` FAILED (charge declined — the compensation
-also releases the reserved stock), or CANCELLED if inventory could not be
-reserved at all.
+`ORDER_CONFIRMED` and starts the payment leg. If the charge is approved,
+`status` stays CONFIRMED. If it is declined, `status` becomes CANCELLED and the
+reserved stock is released. `status` is also CANCELLED if inventory could not be
+reserved at all. The response does not include the payment result: CONFIRMED can
+mean the charge is still pending, and CANCELLED does not say why. To see the
+result, [look in the payment database](#inspecting-state).
 
 ## 4. Run order-service and inventory-service on the host
 
