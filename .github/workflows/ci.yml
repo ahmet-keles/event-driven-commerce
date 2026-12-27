@@ -137,3 +137,25 @@ jobs:
       - name: Show proof and logs
         if: failure()
         run: tail -n +1 target/verify-start/report.md target/verify-start/*.log
+
+  storefront:
+    name: storefront
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Verify Docker and pre-pull images
+        run: .github/scripts/prepare-docker.sh postgres:17-alpine apache/kafka:4.0.0 eclipse-temurin:21-jdk eclipse-temurin:21-jre python:3.13-slim
+
+      - name: Order from the page in a real browser
+        run: bash scripts/verify-storefront.sh
+
+      - name: Show proof and logs
+        if: failure()
+        run: tail -n +1 target/verify-storefront/report.md target/verify-storefront/*.log
