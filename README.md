@@ -15,7 +15,9 @@ with transactional outboxes, idempotent consumers, and compensating actions.
 
 ## Architecture
 
-- **order-service** — the only HTTP surface (`/api/products`, `/api/orders`):
+- **storefront** — a small web page to choose products, order them and watch the
+  order. nginx serves it and passes `/api/` to order-service.
+- **order-service** — the only HTTP API (`/api/products`, `/api/orders`):
   clients read the product catalog, assemble an order item by item, then
   explicitly **submit** it. Prices always come from the catalog, never from the
   client. Owns the order state machine, emits order events through its outbox, and applies inventory and
@@ -101,8 +103,9 @@ To start the shop and load the products:
 
 For more than that:
 
-- [uv](https://docs.astral.sh/uv/) runs the Python tests, and the Python scripts
-  outside Docker
+- [uv](https://docs.astral.sh/uv/) runs the Python and browser tests, and the
+  Python scripts outside Docker
+- Google Chrome runs the browser tests of the page
 - Java 21 runs the services on the host and the Java tests
 
 ### Start the shop
@@ -111,15 +114,18 @@ For more than that:
 docker compose up -d --wait
 ```
 
-This starts all three services, Kafka and the three databases. No `.env` file is
-needed. The first run builds the images, so it takes longer. The order API is
-then on `http://localhost:8080`:
+This starts the shop page, all three services, Kafka and the three databases. No
+`.env` file is needed. The first run builds the images, so it takes longer.
+
+The shop page is on `http://localhost:3000`. It is empty until you
+[load the products](#load-the-products). The order API is on
+`http://localhost:8080`:
 
 ```bash
 curl http://localhost:8080/actuator/health   # says "status":"UP"
 ```
 
-`--wait` proves that the databases, Kafka and order-service are healthy.
+`--wait` proves that the databases, Kafka, order-service and the page are healthy.
 inventory-service and payment-service have no health check, so look at their
 logs:
 
@@ -127,8 +133,8 @@ logs:
 docker compose logs inventory-service payment-service
 ```
 
-All published ports listen only on this computer (`127.0.0.1`): `8080` for the
-order API, `5433`, `5434` and `5435` for the databases, and `29092` for Kafka. To
+All published ports listen only on this computer (`127.0.0.1`): `3000` for the
+page, `8080` for the order API, `5433`, `5434` and `5435` for the databases, and `29092` for Kafka. To
 change a port, a name or a password, see
 [Environment variables](docs/DEVELOPMENT.md#1-environment-variables-optional).
 
@@ -153,6 +159,8 @@ a second run changes, are in
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#load-the-product-catalog).
 
 ### Walk the saga
+
+Order on the page, or use the API:
 
 ```bash
 # list the products and pick the id of one in USD
@@ -191,7 +199,7 @@ Docker must be running — the integration tests start real PostgreSQL and Kafka
 containers via Testcontainers.
 
 ```bash
-(cd services/order-service && ./mvnw test)        # 273 tests
+(cd services/order-service && ./mvnw test)        # 277 tests
 (cd services/inventory-service && ./mvnw test)    # 99 tests
 (cd services/payment-service && ./mvnw test)      # 73 tests
 ```
@@ -203,13 +211,15 @@ PostgreSQL instances — see
 [integration-tests/README.md](integration-tests/README.md).
 
 All four suites run in CI (`.github/workflows/ci.yml`) on Java 21, on every
-push to `main` and every pull request into `main`. So does
-`scripts/verify-start.sh`, which proves that a fresh copy starts with one command
-and can sell a product from the catalog.
+push to `main` and every pull request into `main`. So do two scripts:
+
+- `scripts/verify-start.sh` proves that a fresh copy starts with one command and
+  can sell a product from the catalog.
+- `scripts/verify-storefront.sh` orders from the page in a real browser.
 
 ## Project Status
 
 v1.0 — the order → inventory → payment saga is complete and tested end to
-end. One Docker Compose command starts all three services, Kafka, and the three
-PostgreSQL databases on your computer. Natural next steps: a notification
+end. One Docker Compose command starts the shop page, all three services, Kafka,
+and the three PostgreSQL databases on your computer. Natural next steps: a notification
 service, metrics/tracing beyond Actuator health, and cloud deployment.

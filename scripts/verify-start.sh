@@ -7,14 +7,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 docker_app=/Applications/Docker.app/Contents/Resources/bin
 if [ -d "$docker_app" ]; then export PATH="$docker_app:$PATH"; fi
-unset KAFKA_BOOTSTRAP_SERVERS ORDER_SERVICE_PORT
+unset KAFKA_BOOTSTRAP_SERVERS ORDER_SERVICE_PORT STOREFRONT_PORT
 for variable in $(compgen -e | grep -E '^(((INVENTORY_|PAYMENT_)?POSTGRES|COMPOSE)_|PG)' || true); do unset "$variable"; done
 id=$(pwd | cksum | cut -d' ' -f1)
 name="start-$id"
 start_limit=1200; load_limit=300; wait_limit=120
 out="$PWD/target/verify-start"; mkdir -p "$out"; report="$out/report.md"
 apps="order-service inventory-service payment-service"
-everything="postgres inventory-postgres payment-postgres kafka $apps"
+everything="postgres inventory-postgres payment-postgres kafka $apps storefront"
 quantity=2; payment_limit=1000.00
 copy=$(mktemp -d); started=""
 
@@ -79,13 +79,13 @@ def expect(service, what, actual, value):
     if actual != value:
         problem(f"{service} ignores .env: {what} is {actual}, expected {value}")
 
-seven = {*databases, "kafka", *(app for _, app in databases.values())}
-if set(plain) != seven:
-    problem(f"plain 'docker compose config' lists {sorted(plain)}, expected {sorted(seven)}")
+eight = {*databases, "kafka", "storefront", *(app for _, app in databases.values())}
+if set(plain) != eight:
+    problem(f"plain 'docker compose config' lists {sorted(plain)}, expected {sorted(eight)}")
 infrastructure = [*databases, "kafka"]
 for when, services, names in (
-    ("without .env", plain, [*infrastructure, "order-service"]),
-    ("with .env", custom, [*infrastructure, "order-service"]),
+    ("without .env", plain, [*infrastructure, "order-service", "storefront"]),
+    ("with .env", custom, [*infrastructure, "order-service", "storefront"]),
     ("with compose.yaml alone", alone, infrastructure),
 ):
     for service in names:
@@ -105,6 +105,7 @@ for database, (prefix, app) in databases.items():
         if before != after:
             problem(f"{app} takes {key}={after} from .env, but that address only works outside Docker")
 expect("order-service", "the published port", published("order-service"), [wanted["ORDER_SERVICE_PORT"]])
+expect("storefront", "the published port", published("storefront"), [wanted["STOREFRONT_PORT"]])
 loader = every.get("load-products") or problem("there is no service load-products to load the products with")
 if loader.get("depends_on"):
     problem("load-products has depends_on, so loading could start other containers")
@@ -124,7 +125,7 @@ check_names() {
   problem=$(python3 - "$out/started.json" "$name" <<'P'
 import json, sys
 config, name = json.load(open(sys.argv[1])), sys.argv[2]
-wanted = {"order-service": [8080]}
+wanted = {"order-service": [8080], "storefront": [80]}
 if "load-products" not in config["services"]:
     print("load-products was not checked. ", end="")
 for service, settings in config["services"].items():
@@ -285,16 +286,17 @@ PAYMENT_POSTGRES_HOST=127.0.0.1
 PAYMENT_POSTGRES_PORT=30003
 KAFKA_BOOTSTRAP_SERVERS=localhost:29092
 ORDER_SERVICE_PORT=30004
+STOREFRONT_PORT=30005
 E
 cp .env "$out/custom.env"
 config custom.json "with .env" config --format json
 config loader.json "with .env" --profile '*' config --format json
 rm .env
 check_config
-proof "Without .env, plain 'docker compose config' lists all seven services"
-proof "The database ports, Kafka's port and the order API port are limited to 127.0.0.1, with compose.yaml alone too"
+proof "Without .env, plain 'docker compose config' lists all eight services"
+proof "The database ports, Kafka's port, the order API port and the page's port are limited to 127.0.0.1, with compose.yaml alone too"
 proof "Names, users, passwords and ports from .env replace the defaults in the databases and the services"
-proof "load-products is not one of the seven. It gets names, users and passwords from .env, but always reaches the databases inside Docker"
+proof "load-products is not one of the eight. It gets names, users and passwords from .env, but always reaches the databases inside Docker"
 config base.txt "without .env" -f compose.yaml config --services
 base=$(sort "$out/base.txt" | tr '\n' ' ')
 [ "$base" = "inventory-postgres kafka payment-postgres payment-service postgres " ] \
@@ -314,6 +316,7 @@ left=$((stock - quantity))
   done
   for service in inventory-service payment-service; do echo "  $service: { container_name: !reset null }"; done
   echo "  order-service: { container_name: !reset null, ports: !override ['127.0.0.1::8080'] }"
+  echo "  storefront: { container_name: !reset null, ports: !override ['127.0.0.1::80'] }"
   echo "networks: { commerce: { name: $name } }"
 } > "$out/names.yaml"
 dc 60 --profile '*' config --format json > "$out/started.json" || fail "the configuration with test names does not work"
@@ -333,13 +336,13 @@ start_time=$((SECONDS - begin))
 before_loads=$(snapshot) || fail "the containers could not be listed after the start"
 running=$(cut -d' ' -f1 <<< "$before_loads")
 expected=$(for service in $everything; do echo "/$name-$service-1"; done | sort)
-[ "$running" = "$expected" ] || fail "'docker compose up -d --wait' made these containers, expected only the seven: $(tr '\n' ' ' <<< "$running")"
+[ "$running" = "$expected" ] || fail "'docker compose up -d --wait' made these containers, expected only the eight: $(tr '\n' ' ' <<< "$running")"
 
 load_products load || fail "'docker compose run --rm load-products' failed. Log: target/verify-start/load.log"
 grep -qF "Loaded $listed products. Added stock for $listed that had none." "$out/load.log" \
   || fail "the first load did not add stock for all $listed products, so the shop was not empty after the start. Log: target/verify-start/load.log"
 check_running
-proof "'docker compose up -d --wait' built and started exactly the seven containers in $start_time seconds, and loaded nothing"
+proof "'docker compose up -d --wait' built and started exactly the eight containers in $start_time seconds, and loaded nothing"
 read_port order-service 8080; url="http://$address"
 wait_for "order API health" UP health
 proof "The order API answers UP on $address"
@@ -367,7 +370,7 @@ if [ "$after_loads" != "$before_loads" ]; then
   diff <(echo "$before_loads") <(echo "$after_loads") >&2 || true
   fail "loading products started, replaced or left behind a container"
 fi
-proof "Loading left the seven containers alone: same IDs, same start times, and no loader container stayed behind"
+proof "Loading left the eight containers alone: same IDs, same start times, and no loader container stayed behind"
 
 order=$(place_order "$quantity") || fail "the order API did not accept the normal order"
 wait_for "the normal order" CONFIRMED/COMPLETED state "$order"
@@ -379,5 +382,5 @@ wait_for "the order for more than the stock" CANCELLED/NOT_STARTED state "$order
 wait_for "stock after the cancelled order" "$left" available "$product"
 proof "An order for $((left + 1)) of '$product_name', one more than we have, was cancelled. Stock stayed at $left"
 check_running
-proof "All seven containers were still running at the end, with no restarts"
+proof "All eight containers were still running at the end, with no restarts"
 echo "All start checks passed. Proof: target/verify-start/report.md"

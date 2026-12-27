@@ -11,6 +11,7 @@ from playwright.sync_api import expect
 LOAD_COMMAND = "docker compose run --rm load-products"
 CATALOG = Path(__file__).resolve().parents[2] / "data" / "catalog.csv"
 STILL_WORKING = "This is taking longer than usual"
+WHOLE_NUMBER = "Enter a whole number of 1 or more"
 CONFLICT = (409, "concurrent_modification")
 ENDS = [
     ("CONFIRMED", "COMPLETED", "Paid"),
@@ -150,6 +151,33 @@ def test_total_is_exact(page, shop, price, count, total):
     add_button(page, "Coffee mug").click()
     change_quantity(page, "Coffee mug", count)
     expect_total(page, f"{total} USD")
+
+
+@pytest.mark.parametrize("wrong", ["0", "", "1.5"])
+def test_wrong_quantity_shows_a_hint_and_sends_nothing(page, shop, wrong):
+    shop.report("CONFIRMED", "COMPLETED")
+    choose_mugs_and_notebook(page)
+    change_quantity(page, "Coffee mug", wrong)
+    expect(order_region(page).get_by_text(WHOLE_NUMBER, exact=True)).to_be_visible()
+    expect(quantity(page, "Coffee mug")).to_have_attribute("aria-invalid", "true")
+    expect(quantity(page, "Coffee mug")).to_have_accessible_description(WHOLE_NUMBER)
+    expect(quantity(page, "Notebook")).to_have_accessible_description("")
+    expect(order_region(page).get_by_text(re.compile(r"Total:.*\d"))).to_have_count(0)
+    expect(submit_button(page)).to_be_disabled()
+    submit_button(page).click(force=True)
+    quantity(page, "Coffee mug").press("Enter")
+    page.wait_for_timeout(300)
+    assert shop.writes() == []
+
+    change_quantity(page, "Coffee mug", 4)
+    expect(order_region(page).get_by_text(WHOLE_NUMBER)).to_have_count(0)
+    expect(quantity(page, "Coffee mug")).not_to_have_attribute("aria-invalid", "true")
+    expect_total(page, "57.95 USD")
+    submit_button(page).click()
+    expect(status(page, "Paid")).to_be_visible()
+    [order] = shop.orders.values()
+    sent = {item["productId"]: item["quantity"] for item in order["items"]}
+    assert sent == {shop.id_of("Coffee mug"): 4, shop.id_of("Notebook"): 1}
 
 
 def test_submit_sends_exactly_the_chosen_products(page, shop):
@@ -410,6 +438,103 @@ def test_unknown_order_shows_an_error(page, shop):
     page.goto("/?order=5f0c7a52-0b9c-4c0e-9d3c-0d7f3c1a2b3c")
     expect(alert(page)).to_contain_text("Order not found")
     assert shop.count("get") >= 1
+
+
+def tap_order_link(page):
+    page.get_by_role("link", name=re.compile(r"^Your order \(\d+\)$")).click()
+    page.wait_for_timeout(300)
+    expect(order_region(page)).to_be_in_viewport()
+
+
+def test_order_link_on_a_small_screen_keeps_the_order(page, shop):
+    page.set_viewport_size({"width": 375, "height": 667})
+    shop.report("CONFIRMED", "COMPLETED")
+    choose_mugs_and_notebook(page)
+    tap_order_link(page)
+    expect_choice_kept(page)
+    assert shop.count("products") == 1
+    submit_button(page).click()
+    expect(status(page, "Paid")).to_be_visible()
+    assert shop.count("create") == 1
+    assert shop.count("submit") == 1
+
+
+def test_order_link_after_a_lost_submit_keeps_the_same_order(page, shop):
+    page.set_viewport_size({"width": 375, "height": 667})
+    shop.report("CONFIRMED", "COMPLETED")
+    choose_mugs_and_notebook(page)
+    shop.fail("submit", "lost")
+    submit_button(page).click()
+    expect(alert(page)).to_be_visible()
+    tap_order_link(page)
+    expect_choice_kept(page)
+    submit_button(page).click()
+    expect(status(page, "Paid")).to_be_visible()
+    [order_id] = shop.orders
+    assert [call["order"] for call in shop.called("submit")] == [order_id, order_id]
+
+
+@pytest.mark.parametrize("link_first", [False, True])
+def test_back_and_forward_move_between_shop_and_order(page, shop, link_first):
+    page.set_viewport_size({"width": 375, "height": 667})
+    shop.report("CONFIRMED", "COMPLETED")
+    choose_mugs_and_notebook(page)
+    if link_first:
+        tap_order_link(page)
+    submit_button(page).click()
+    expect(status(page, "Paid")).to_be_visible()
+    order_id = order_in_address(page)
+    for _ in range(2):
+        page.go_back()
+        expect(products(page)).to_have_count(4)
+        expect(page.get_by_role("status")).to_have_count(0)
+        expect(submit_button(page)).to_be_disabled()
+        assert order_in_address(page) is None
+        page.go_forward()
+        expect(status(page, "Paid")).to_be_visible()
+        expect(products(page)).to_have_count(0)
+        assert order_in_address(page) == order_id
+    assert shop.count("create") == 1
+    assert shop.count("submit") == 1
+
+
+REQUEST_TIMEOUT_FOLLOWS_THE_TEST_CLOCK = """
+AbortSignal.timeout = (milliseconds) => {
+  const controller = new AbortController();
+  const error = new DOMException("signal timed out", "TimeoutError");
+  setTimeout(() => controller.abort(error), milliseconds);
+  return controller.signal;
+};
+"""
+
+
+def test_api_that_never_answers_is_not_called_a_refusal(page, shop, stopped_clock):
+    page.add_init_script(REQUEST_TIMEOUT_FOLLOWS_THE_TEST_CLOCK)
+    choose_mugs_and_notebook(page)
+    shop.hold("create")
+    submit_button(page).click()
+    page.wait_for_timeout(300)
+    assert len(shop.held) == 1
+    page.clock.run_for(15_000)
+    expect(alert(page)).to_contain_text("The shop is not answering.")
+    expect(alert(page)).not_to_contain_text("refused")
+    expect_choice_kept(page)
+    expect(submit_button(page)).to_be_enabled()
+
+
+@pytest.mark.parametrize(
+    ("answer", "text"),
+    [
+        ({"status": 400, "error": "Bad Request"}, "The shop refused this. Nothing"),
+        ("validation_error", "The shop refused this: Refused by the fake shop. Nothing"),
+    ],
+)
+def test_refusal_is_a_clear_sentence(page, shop, answer, text):
+    choose_mugs_and_notebook(page)
+    shop.fail("add", (400, answer))
+    submit_button(page).click()
+    expect(alert(page)).to_contain_text(text)
+    expect_choice_kept(page)
 
 
 def test_product_in_another_currency_is_refused(page, shop):
