@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 ran=0
 
 fingerprint() {
-  git ls-files -co --exclude-standard -z -- "$1" ':!*.md' | xargs -0 shasum 2>/dev/null | shasum
+  git ls-files -co --exclude-standard -z -- "$1" ":!$1/*.md" | { xargs -0 shasum 2>/dev/null || true; } | shasum
 }
 
 check_maven() {
