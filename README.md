@@ -195,8 +195,8 @@ containers via Testcontainers.
 
 ```bash
 (cd services/order-service && ./mvnw test)        # 235 tests
-(cd services/inventory-service && ./mvnw test)    # 83 tests
-(cd services/payment-service && ./mvnw test)      # 57 tests
+(cd services/inventory-service && ./mvnw test)    # 99 tests
+(cd services/payment-service && ./mvnw test)      # 73 tests
 ```
 
 The cross-service end-to-end suite (17 tests: full saga, compensation,

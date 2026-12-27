@@ -276,8 +276,8 @@ The rules, as coded in the aggregate:
 - **Flyway migrations** with `ddl-auto=validate` everywhere; schemas hardened
   with NOT NULL and CHECK constraints so no write path can persist an
   unrepresentable row.
-- **Testcontainers test suites** per service (order 235, inventory 83,
-  payment 57) plus a 17-test cross-service end-to-end suite that runs all
+- **Testcontainers test suites** per service (order 235, inventory 99,
+  payment 73) plus a 17-test cross-service end-to-end suite that runs all
   three boot jars as containers against real Kafka and three PostgreSQL
   instances.
 - **GitHub Actions CI** running all four suites on Java 21 for every push to
