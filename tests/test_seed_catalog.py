@@ -5,7 +5,9 @@ import socket
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 
@@ -631,6 +633,110 @@ def test_price_zero_and_stock_zero_are_allowed(shop, catalog):
         ("Sticker", Decimal("0.00"), "USD", 10),
         ("Teapot", Decimal("30.00"), "USD", 0),
     )
+
+
+def database_with(shop, table):
+    return {"inventory_items": shop.inventory, "products": shop.orders}[table]
+
+
+def hide_table(shop, table):
+    database_with(shop, table).run(f"ALTER TABLE {table} RENAME TO hidden_{table}")
+
+
+def show_table(shop, table):
+    database_with(shop, table).run(f"ALTER TABLE hidden_{table} RENAME TO {table}")
+
+
+def connection_counter(database):
+    server = replace(database, name="postgres")
+
+    def open_connections():
+        [(count,)] = server.rows(
+            "SELECT count(*) FROM pg_stat_activity"
+            " WHERE datname = %s AND backend_type = 'client backend'",
+            database.name,
+        )
+        return count
+
+    def finished_connections():
+        [(count,)] = server.rows(
+            "SELECT sessions FROM pg_stat_database WHERE datname = %s", database.name
+        )
+        return count
+
+    wait_until(lambda: open_connections() == 0)
+    before = finished_connections()
+    return lambda: open_connections() + finished_connections() - before
+
+
+def timed_seed(shop, *args):
+    call = script_call(shop, *args)
+    start = time.monotonic()
+    result = subprocess.run(**call, capture_output=True, timeout=120)
+    return result, time.monotonic() - start
+
+
+@pytest.mark.parametrize(
+    "table, other_table", [("inventory_items", "products"), ("products", "inventory_items")]
+)
+def test_a_table_that_appears_late_is_waited_for(shop, catalog, table, other_table):
+    hide_table(shop, table)
+    connections = connection_counter(database_with(shop, table))
+
+    with running_seed(shop, catalog(MUG, LAMP, CHAIR)) as process:
+        wait_until(connections, process)
+        with pytest.raises(subprocess.TimeoutExpired):
+            process.wait(timeout=5)
+            pytest.fail(f"the script did not wait for {table}: {process.stderr.read()}")
+        assert database_with(shop, other_table).rows(f"SELECT * FROM {other_table}") == []
+        show_table(shop, table)
+        _, errors = process.communicate(timeout=30)
+
+    assert process.returncode == 0, errors
+    assert_loaded(shop, MUG_VALUES, LAMP_VALUES, CHAIR_VALUES)
+
+
+def test_a_table_that_never_appears_stops_the_load_at_the_wait_limit(new_shop, catalog):
+    limit = 5
+    path = catalog(MUG, LAMP, CHAIR)
+    shops = {"inventory_items": new_shop(), "products": new_shop()}
+    for table, shop in shops.items():
+        hide_table(shop, table)
+
+    with ThreadPoolExecutor() as pool:
+        runs = list(pool.map(lambda shop: timed_seed(shop, path, "--wait", limit), shops.values()))
+
+    for (table, shop), (result, seconds) in zip(shops.items(), runs):
+        show_table(shop, table)
+        ended = f"{table}: ended after {seconds:.1f} s: {result.stderr}"
+        assert limit <= seconds <= limit + 15, ended
+        assert_clear_error(result)
+        assert re.search(rf"\btable\b.*\b{table}\b|\b{table}\b.*\btable\b", result.stderr)
+        assert contents(shop) == ({}, {})
+
+
+def test_the_help_says_that_the_wait_limit_is_60_seconds_by_default():
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--help"], capture_output=True, text=True, timeout=30
+    )
+
+    assert result.returncode == 0, result.stderr
+    wait_help = " ".join(result.stdout.partition("--wait SECONDS")[2].split())
+    assert re.search(r"\bdefault: 60\b", wait_help), result.stdout
+
+
+def test_a_bad_file_is_refused_without_waiting_for_tables(shop, catalog):
+    hide_table(shop, "inventory_items")
+    hide_table(shop, "products")
+    path = catalog(MUG, "PEN,Pen,-1.20,USD,7")
+
+    result, seconds = timed_seed(shop, path)
+
+    assert_refused(result, path, 3, ["price", "negative"])
+    assert seconds < 20
+    show_table(shop, "inventory_items")
+    show_table(shop, "products")
+    assert contents(shop) == ({}, {})
 
 
 def test_the_script_contains_no_shop_data():

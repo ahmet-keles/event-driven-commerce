@@ -83,14 +83,12 @@ class CompensationE2eTest {
         JsonNode withB = api.addItem(orderId, productB, 5);
         UUID itemBId = itemIdForProduct(withB, productB);
 
-        // All desired items are in place: finalize assembly. Until this
-        // submit the order cannot confirm, however fast item A's
-        // reservation lands — the failure outcome below then drives the
-        // order to CANCELLED.
-        api.submit(orderId);
-
         await().atMost(WAIT).untilAsserted(() ->
                 assertEquals("CANCELLED", api.orderStatus(orderId)));
+
+        JsonNode refused = api.submit(orderId, 409);
+        assertEquals("order_not_modifiable", refused.get("error").asText());
+        assertEquals("CANCELLED", api.orderStatus(orderId));
 
         await().atMost(WAIT).untilAsserted(() -> {
             Db.InventoryRow restored =

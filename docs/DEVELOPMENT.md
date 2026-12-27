@@ -7,14 +7,14 @@ start the whole shop.
 
 ## Requirements
 
-Docker is all you need to start the shop, and Git to clone it. The rest is for
-loading products, development and tests.
+Docker is all you need to start the shop and load products, and Git to clone it.
+The rest is for development and tests.
 
 | Requirement | Why |
 |---|---|
 | **Docker** (Docker Desktop, Colima, or any Docker-API-compatible engine) | Builds and runs the whole shop via Compose, **and** is required for the test suites — the integration tests use Testcontainers and start real containers. |
 | **Git** | Source control. |
-| **[uv](https://docs.astral.sh/uv/)** | Runs the Python scripts, such as the one that loads the products, and is needed by `scripts/verify-start.sh`. |
+| **[uv](https://docs.astral.sh/uv/)** | Only for the Python tests, and for running the Python scripts outside Docker. |
 | **Java 21** | Only for running a service or the Java tests on the host. All three services' `pom.xml` files set `<java.version>21</java.version>` and inherit the Spring Boot `4.1.1` parent, whose baseline is Java 21. The build will not run on an older JDK. |
 
 No local Maven installation is needed: use the `./mvnw` wrapper inside each
@@ -24,7 +24,7 @@ Check your toolchain:
 
 ```bash
 docker info      # must succeed; the daemon has to be running
-uv --version     # for the Python scripts
+uv --version     # for the Python tests and scripts
 java -version    # for host runs and Java tests: must report 21 (or the JDK your JAVA_HOME points at)
 ```
 
@@ -38,13 +38,14 @@ line endings, which break the image build. After you pull, delete
 
 ```
 compose.yaml                    postgres, inventory-postgres, payment-postgres, kafka, payment-service
-compose.override.yaml           adds order-service and inventory-service
+compose.override.yaml           adds order-service, inventory-service and the load-products command
 .env.example                    the Compose defaults, to copy and change
 .github/workflows/ci.yml        CI: service suites, e2e, Python checks, one-command start
-data/catalog.csv                the included products
+data/catalog.csv                the included products (your own file goes in data/ too)
 docs/                           this documentation
 integration-tests/              cross-service e2e suite
 scripts/seed_catalog.py         loads products and stock from a CSV file
+scripts/Dockerfile              the image that load-products runs that script in
 scripts/verify-start.sh         proves that a fresh copy starts with one command
 services/order-service/         Spring Boot app, REST API + Kafka
 services/inventory-service/     Spring Boot app, Kafka only (no HTTP)
@@ -54,8 +55,8 @@ services/payment-service/       Spring Boot app, Kafka only (no HTTP)
 ## 1. Environment variables (optional)
 
 You can skip this step to start the shop: Compose has a default for every value
-it needs. Create a `.env` file when you want other values, load products, or run
-a service on the host:
+it needs. Create a `.env` file when you want other values, or when you run a service
+or a Python script on the host:
 
 ```bash
 cp .env.example .env
@@ -88,7 +89,8 @@ terminal for them, as shown in the steps below.
 
 "On the host" means a service started with `./mvnw`, or a Python script. Each
 service needs only the variables of its own database, plus Kafka.
-`scripts/seed_catalog.py` needs those of the order and inventory databases.
+`scripts/seed_catalog.py` needs those of the order and inventory databases. In
+Docker, Compose gives them to `load-products`.
 
 The containers always reach each other by service name and internal port, for
 example `postgres:5432` and `kafka:9092`. So the `*_HOST` variables and
@@ -198,11 +200,12 @@ curl -s http://localhost:8080/api/orders/<ORDER_ID>
 ```
 
 You send only the product and the quantity. The server takes the price from the
-catalog and ignores a `unitPrice` in the request. Two requests are refused, and
+catalog and ignores a `unitPrice` in the request. These requests are refused, and
 the order stays as it was:
 
 - a product that is not in the catalog: `404 product_not_found`
 - a product in another currency than the order: `409 currency_mismatch`
+- a quantity that is not a whole number above 0, such as `1.5`: `400 validation_error`
 
 An order is confirmed only once it has been **submitted and every item is
 reserved** — inventory reservation alone never confirms it; whichever of the
@@ -210,9 +213,19 @@ two happens last performs the transition. Confirmation then publishes
 `ORDER_CONFIRMED` and starts the payment leg. If the charge is approved,
 `status` stays CONFIRMED. If it is declined, `status` becomes CANCELLED and the
 reserved stock is released. `status` is also CANCELLED if inventory could not be
-reserved at all. The response does not include the payment result: CONFIRMED can
-mean the charge is still pending, and CANCELLED does not say why. To see the
-result, [look in the payment database](#inspecting-state).
+reserved at all.
+
+`paymentStatus` in the response shows the payment:
+
+- `NOT_STARTED`: the order is not confirmed yet, or it was cancelled before the
+  payment
+- `PENDING`: the order is confirmed and the charge is not finished
+- `COMPLETED`: the charge was approved
+- `FAILED`: the charge was declined
+- `NOT_REQUIRED`: the total is 0. The order is confirmed without a charge, and no
+  `ORDER_CONFIRMED` is published
+
+To see the charge itself, [look in the payment database](#inspecting-state).
 
 ## 4. Run order-service and inventory-service on the host
 
@@ -309,34 +322,40 @@ table of the inventory database. One script fills both from a CSV file.
 A new shop starts with empty databases: no products and no stock. The services
 create the tables when they start, so [start the shop](#2-start-the-shop) first.
 
-The script reads the same `POSTGRES_*` and `INVENTORY_POSTGRES_*` variables as
-the services. It does not open `.env` itself, so load that file into your
-terminal first. From the repository root:
+From the repository root:
 
 ```bash
-cp .env.example .env   # only if you have no .env yet
-
-set -a
-source .env
-set +a
-
-uv run python scripts/seed_catalog.py
+docker compose run --rm load-products
 ```
 
 This loads `data/catalog.csv`, a set of invented products in USD. Some cost
 1000.00 or more, so you can see a declined payment. One has no stock left, so you
 can see a cancelled order.
 
-If the script says that a table does not exist, inventory-service is still
-starting. Wait until its log says `Started InventoryServiceApplication`, then run
-the script again.
+The first run builds a small image with Python and the database driver. The script
+and the `data/` folder are not in the image, so you can change them without a new
+build. The command does not start, stop or replace any container of the shop, and it
+removes its own container at the end. It uses the names, users and passwords from
+`.env` if you have one. Compose does not rebuild this image by itself, so after a
+change to `uv.lock` or `scripts/Dockerfile` run
+`docker compose run --rm --build load-products` once.
+
+A table can be missing while its service is still starting. The script waits up to 60
+seconds for it. If the table is still missing then, the script names it, stops and
+writes nothing. Look at the logs of order-service and inventory-service, then run it
+again. To change the limit, give the number of seconds:
+
+```bash
+docker compose run --rm load-products --wait 120
+```
 
 ### Use your own products
 
-Replace `data/catalog.csv`, or give the path of another file:
+Replace `data/catalog.csv`, or put another file in `data/` and give its path. The
+command sees no other folder:
 
 ```bash
-uv run python scripts/seed_catalog.py path/to/my-products.csv
+docker compose run --rm load-products data/my-products.csv
 ```
 
 Save the file as UTF-8, with commas between the values, a header row and these
@@ -386,6 +405,23 @@ Stock is saved before products. If the script stops in between, there can be
 stock for a product that is not listed yet, but never a listed product without a
 stock row.
 
+### Run the script without Docker
+
+When you work on the script itself, you can run it with uv while the shop is
+running. The script does not open `.env`, so load that file into your terminal first:
+
+```bash
+cp .env.example .env   # only if you have no .env yet
+
+set -a
+source .env
+set +a
+
+uv run python scripts/seed_catalog.py
+```
+
+It takes the same options, and your file can be in any folder.
+
 ## Inspecting state
 
 These commands use the default database names and users. Change them if your
@@ -420,13 +456,17 @@ bash scripts/verify-start.sh
 ```
 
 It copies the project without `.env` and without built jars, like a fresh clone,
-and starts everything with `docker compose up -d --wait`. It needs Docker and uv.
+and starts everything with `docker compose up -d --wait`. It needs Docker, Git,
+`curl` and `python3`, but not uv.
 It uses its own container names, volumes and ports, so it does not touch your
 running shop, and it removes them at the end. It proves that:
 
 - Compose works without `.env`, and values from `.env` replace the defaults
 - all published ports are limited to `127.0.0.1`
-- `scripts/seed_catalog.py` loads `data/catalog.csv` into the new shop
+- `docker compose run --rm load-products` loads `data/catalog.csv` into the new shop,
+  and another file from `data/`
+- a bad file and a missing file are refused with the reason, and nothing changes
+- loading does not start, stop or replace any container of the shop
 - an order for a product from that file is confirmed and paid at the catalog
   price, and the stock goes down
 - an order for more than the stock is cancelled, and the stock stays the same
@@ -515,7 +555,7 @@ targeting `main`:
   cross-service suite in `integration-tests/`.
 - An independent `python` job that runs `uv run ruff check .` and
   `uv run pytest -q`, the same commands as `scripts/check.sh`.
-- An independent `start` job that installs uv and runs
+- An independent `start` job that runs
   `scripts/verify-start.sh` ([what it proves](#check-the-one-command-start)). If
   it fails, the job prints the proof and the logs.
 - In the matrix and `e2e` jobs, `actions/setup-java@v4` with the Temurin

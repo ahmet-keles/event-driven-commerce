@@ -17,7 +17,9 @@ Represents a customer's purchase request.
   can only be added while the order is `PENDING` and unsubmitted, and the
   order can only confirm once submitted
 - `paymentStatus` — the payment leg (`NOT_STARTED`, `PENDING`, `COMPLETED`,
-  `FAILED`); opened when the order confirms, settled by payment events
+  `FAILED`, `NOT_REQUIRED`); set to `PENDING` when the order confirms and then
+  settled by payment events. An order with a total of 0 gets `NOT_REQUIRED`
+  instead
 - `totalAmount` — total monetary value of the order
 - `currency` — currency code such as USD
 - `version` — optimistic-locking version; concurrent writes to the aggregate
@@ -34,7 +36,7 @@ Represents one product inside an order.
 
 - `id` — UUID identifying the order item
 - `productId` — identifier of the purchased product
-- `quantity` — number of units ordered
+- `quantity` — number of units ordered, a whole number
 - `unitPrice` — price of one unit, copied from the product catalog when the item
   is added; a later price change does not affect it
 - `reserved` — whether inventory has reserved this item; confirmation requires
@@ -60,14 +62,16 @@ payment-failure cancellation).
 ## Initial Business Rules
 
 1. An order must contain at least one item.
-2. Item quantity must be greater than zero.
+2. Item quantity must be a whole number greater than zero.
 3. Unit price cannot be negative.
 4. Every order must have a customer.
 5. Every order must specify a currency.
 6. A new order begins with status `PENDING`.
 7. `totalAmount` is calculated from the order items.
+8. An order with a total of 0 is confirmed like any other order, but it needs no
+   payment. It still needs stock.
 
-All seven rules are enforced. `POST /api/orders` creates an empty `PENDING`
+All eight rules are enforced. `POST /api/orders` creates an empty `PENDING`
 order and items are added afterwards, but rule 1 is enforced at submission:
 an order without items cannot be submitted (`409 order_empty`), and an
 unsubmitted order can never confirm.

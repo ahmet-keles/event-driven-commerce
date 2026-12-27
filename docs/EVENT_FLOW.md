@@ -79,7 +79,9 @@ exactly this `orderItemId`.
 `PENDING → CONFIRMED` transition, which requires the client to have
 **explicitly submitted** the order AND every item to be reserved (whichever
 half completes last performs the transition, and also moves the order's
-`payment_status` to `PENDING`). payment-service charges on it.
+`payment_status` to `PENDING`). payment-service charges on it. It is not
+written for an order with a total of 0: that order confirms with
+`payment_status` `NOT_REQUIRED`, and payment-service is never asked to charge it.
 
 ```json
 { "orderId": "…", "customerId": "…", "totalAmount": 19.98, "currency": "USD" }
@@ -161,6 +163,7 @@ sequenceDiagram
         I->>K: INVENTORY_RESERVED (per item)
         K->>O: INVENTORY_RESERVED
         Note over O: mark item reserved;<br/>submitted AND all reserved ⇒ CONFIRMED,<br/>payment_status → PENDING,<br/>ORDER_CONFIRMED emitted — one transaction
+        Note over O: total 0: payment_status → NOT_REQUIRED,<br/>no ORDER_CONFIRMED, the flow ends here
         O->>K: ORDER_CONFIRMED
         K->>P: ORDER_CONFIRMED
         Note over P: dedup, charge via simulated gateway,<br/>payment row + outcome outbox row — one transaction

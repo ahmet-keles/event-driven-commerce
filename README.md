@@ -53,7 +53,8 @@ An order confirms only when the client has **explicitly submitted it** and
 every item is reserved — a fast reservation can never confirm an order that is
 still being assembled. Every cancellation (reservation failure or payment
 decline) triggers compensation: inventory-service returns each still-held
-reservation to the available pool, exactly once.
+reservation to the available pool, exactly once. An order with a total of 0
+confirms without a payment.
 
 ## Reliability patterns
 
@@ -93,15 +94,15 @@ developing on the host, and inspecting state, are in
 
 ### Requirements
 
-To start the shop:
+To start the shop and load the products:
 
 - Docker
 - Git, to clone the repository
 
 For more than that:
 
-- [uv](https://docs.astral.sh/uv/) runs the Python scripts, such as the one that
-  loads the products
+- [uv](https://docs.astral.sh/uv/) runs the Python tests, and the Python scripts
+  outside Docker
 - Java 21 runs the services on the host and the Java tests
 
 ### Start the shop
@@ -136,20 +137,16 @@ Data lives in named volumes and survives `docker compose down`.
 
 ### Load the products
 
-A new shop starts with no products and no stock. Loading them needs uv and the
-variables from `.env`. The values in `.env.example` are the same as the Compose
-defaults. Run this from the repository root:
+A new shop starts with no products and no stock. Load them from the repository
+root:
 
 ```bash
-cp .env.example .env   # only if you have no .env yet
-
-set -a
-source .env
-set +a
-
-uv run python scripts/seed_catalog.py                  # loads data/catalog.csv
-uv run python scripts/seed_catalog.py my-products.csv  # or loads your own file
+docker compose run --rm load-products                       # loads data/catalog.csv
+docker compose run --rm load-products data/my-products.csv  # or loads your own file
 ```
+
+Put your own file in the `data/` folder, because the loader sees no other folder.
+The first run builds a small image, so it takes longer.
 
 The file needs the columns `code,name,price,currency,stock`. The rules, and what
 a second run changes, are in
@@ -179,7 +176,7 @@ The server takes the price from the catalog. An unknown product is refused with
 
 Once inventory reserves every item the order confirms, payment runs (a total
 below 1000.00 → approved; 1000.00+ → declined and the order cancels with its
-stock released).
+stock released). An order with a total of 0 confirms without a payment.
 
 ### Develop on the host
 
@@ -194,7 +191,7 @@ Docker must be running — the integration tests start real PostgreSQL and Kafka
 containers via Testcontainers.
 
 ```bash
-(cd services/order-service && ./mvnw test)        # 235 tests
+(cd services/order-service && ./mvnw test)        # 273 tests
 (cd services/inventory-service && ./mvnw test)    # 99 tests
 (cd services/payment-service && ./mvnw test)      # 73 tests
 ```

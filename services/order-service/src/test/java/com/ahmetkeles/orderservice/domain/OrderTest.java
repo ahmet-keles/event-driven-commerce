@@ -631,6 +631,74 @@ class OrderTest {
         assertEquals(OrderStatus.CONFIRMED, confirmed.getStatus());
     }
 
+    @Test
+    void freeOrderConfirmedByFinalReservationNeedsNoPayment() {
+        Order order = new Order(UUID.randomUUID(), "USD");
+        OrderItem item = order.addItem(
+                UUID.randomUUID(), 2, new BigDecimal("0.00"));
+        order.submit();
+
+        assertTrue(order.markItemReserved(item.getId()));
+
+        assertEquals(OrderStatus.CONFIRMED, order.getStatus());
+        assertEquals("NOT_REQUIRED", order.getPaymentStatus().name());
+    }
+
+    @Test
+    void freeOrderConfirmedBySubmitNeedsNoPayment() {
+        Order order = new Order(UUID.randomUUID(), "USD");
+        OrderItem item = order.addItem(
+                UUID.randomUUID(), 2, new BigDecimal("0.00"));
+        order.markItemReserved(item.getId());
+
+        assertTrue(order.submit());
+
+        assertEquals(OrderStatus.CONFIRMED, order.getStatus());
+        assertEquals("NOT_REQUIRED", order.getPaymentStatus().name());
+    }
+
+    @Test
+    void completedPaymentLeavesConfirmedFreeOrderUntouched() {
+        Order order = confirmedOrder("0.00");
+        Instant updatedAtBefore = order.getUpdatedAt();
+
+        assertFalse(order.completePayment());
+
+        assertEquals(OrderStatus.CONFIRMED, order.getStatus());
+        assertEquals("NOT_REQUIRED", order.getPaymentStatus().name());
+        assertEquals(updatedAtBefore, order.getUpdatedAt());
+    }
+
+    @Test
+    void failedPaymentLeavesConfirmedFreeOrderUntouched() {
+        Order order = confirmedOrder("0.00");
+        Instant updatedAtBefore = order.getUpdatedAt();
+
+        assertFalse(order.failPayment());
+
+        assertEquals(OrderStatus.CONFIRMED, order.getStatus());
+        assertEquals("NOT_REQUIRED", order.getPaymentStatus().name());
+        assertEquals(updatedAtBefore, order.getUpdatedAt());
+    }
+
+    @Test
+    void orderWithFreeAndPaidItemsStartsThePaymentLeg() {
+        Order order = confirmedOrder("0.00", "10.00");
+
+        assertEquals(OrderStatus.CONFIRMED, order.getStatus());
+        assertEquals(PaymentStatus.PENDING, order.getPaymentStatus());
+    }
+
+    private static Order confirmedOrder(String... unitPrices) {
+        Order order = new Order(UUID.randomUUID(), "USD");
+        for (String unitPrice : unitPrices) {
+            order.addItem(UUID.randomUUID(), 1, new BigDecimal(unitPrice));
+        }
+        order.submit();
+        order.getItems().forEach(item -> order.markItemReserved(item.getId()));
+        return order;
+    }
+
     private static Order confirmedOrder() {
         Order order = new Order(UUID.randomUUID(), "USD");
         OrderItem item = order.addItem(

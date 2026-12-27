@@ -3,6 +3,7 @@ package com.ahmetkeles.orderservice.service;
 import com.ahmetkeles.orderservice.domain.Order;
 import com.ahmetkeles.orderservice.domain.OrderItem;
 import com.ahmetkeles.orderservice.domain.OrderStatus;
+import com.ahmetkeles.orderservice.domain.PaymentStatus;
 import com.ahmetkeles.orderservice.domain.Product;
 import com.ahmetkeles.orderservice.outbox.OutboxEvent;
 import com.ahmetkeles.orderservice.outbox.OutboxEventRepository;
@@ -77,9 +78,10 @@ public class OrderService {
      * outbox row is written here, exactly once: {@code submit() == true}
      * plus a CONFIRMED status identifies the confirming submit, because a
      * previously-confirmed order can never return {@code true} from
-     * {@link Order#submit()}. Otherwise the last reservation to arrive
-     * confirms later (and emits there). Duplicate submits are no-ops and
-     * emit nothing. The submission participates in the aggregate's
+     * {@link Order#submit()}. An order with a total of 0 needs no payment, so
+     * it confirms without that row. Otherwise the last reservation to arrive
+     * confirms later (and emits there under the same rule). Duplicate submits
+     * are no-ops and emit nothing. The submission participates in the aggregate's
      * optimistic locking: a version race with a concurrent addItem or
      * reservation surfaces as an OptimisticLockingFailureException, rolling
      * the outbox row back with it.
@@ -89,7 +91,7 @@ public class OrderService {
         Order order = findOrderWithItems(orderId);
 
         if (order.submit() && order.getStatus() == OrderStatus.CONFIRMED) {
-            writeOrderConfirmedEvent(order);
+            writeOrderConfirmedEventIfPaymentIsRequired(order);
         }
 
         return order;
@@ -102,7 +104,8 @@ public class OrderService {
      * order to have been explicitly submitted AND every item reserved — in
      * the same transaction as the status change and the payment kickoff.
      * Duplicate, unknown-item, and pre-submission events return
-     * {@code false} from the aggregate and emit nothing.
+     * {@code false} from the aggregate and emit nothing. An order with a
+     * total of 0 confirms without the row, because it needs no payment.
      */
     @Transactional
     public void markItemReserved(UUID orderId, UUID orderItemId) {
@@ -112,10 +115,14 @@ public class OrderService {
             return;
         }
 
-        writeOrderConfirmedEvent(order);
+        writeOrderConfirmedEventIfPaymentIsRequired(order);
     }
 
-    private void writeOrderConfirmedEvent(Order order) {
+    private void writeOrderConfirmedEventIfPaymentIsRequired(Order order) {
+        if (order.getPaymentStatus() == PaymentStatus.NOT_REQUIRED) {
+            return;
+        }
+
         OrderConfirmedEvent event = new OrderConfirmedEvent(
                 order.getId(),
                 order.getCustomerId(),
