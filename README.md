@@ -93,15 +93,15 @@ developing on the host, and inspecting state, are in
 
 ### Requirements
 
-To start the shop:
+To start the shop and load the products:
 
 - Docker
 - Git, to clone the repository
 
 For more than that:
 
-- [uv](https://docs.astral.sh/uv/) runs the Python scripts, such as the one that
-  loads the products
+- [uv](https://docs.astral.sh/uv/) runs the Python tests, and the Python scripts
+  outside Docker
 - Java 21 runs the services on the host and the Java tests
 
 ### Start the shop
@@ -136,20 +136,16 @@ Data lives in named volumes and survives `docker compose down`.
 
 ### Load the products
 
-A new shop starts with no products and no stock. Loading them needs uv and the
-variables from `.env`. The values in `.env.example` are the same as the Compose
-defaults. Run this from the repository root:
+A new shop starts with no products and no stock. Load them from the repository
+root:
 
 ```bash
-cp .env.example .env   # only if you have no .env yet
-
-set -a
-source .env
-set +a
-
-uv run python scripts/seed_catalog.py                  # loads data/catalog.csv
-uv run python scripts/seed_catalog.py my-products.csv  # or loads your own file
+docker compose run --rm load-products                       # loads data/catalog.csv
+docker compose run --rm load-products data/my-products.csv  # or loads your own file
 ```
+
+Put your own file in the `data/` folder, because the loader sees no other folder.
+The first run builds a small image, so it takes longer.
 
 The file needs the columns `code,name,price,currency,stock`. The rules, and what
 a second run changes, are in

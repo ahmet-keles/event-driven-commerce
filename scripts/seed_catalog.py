@@ -3,6 +3,7 @@ import csv
 import os
 import re
 import sys
+import time
 import uuid
 from decimal import Decimal
 from pathlib import Path
@@ -137,10 +138,28 @@ def connect(settings):
             user=settings["USER"],
             password=settings["PASSWORD"],
             connect_timeout=10,
+            autocommit=True,
         )
     except psycopg.Error as error:
         address = f"{settings['HOST']}:{settings['PORT']}/{settings['DB']}"
         sys.exit(f"Cannot connect to {address}. Nothing was written.\n{error}")
+
+
+def wait_for_tables(tables, limit):
+    deadline = time.monotonic() + limit
+    while missing := [
+        name
+        for name, database in tables.items()
+        if database.execute("SELECT to_regclass(%s)", [name]).fetchone() == (None,)
+    ]:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            names = " and ".join(f"table {name}" for name in missing)
+            sys.exit(
+                f"Still missing after {limit:g} seconds: {names}."
+                " Check that the services have started. Nothing was written."
+            )
+        time.sleep(min(remaining, 0.5))
 
 
 def save(products, inventory, orders):
@@ -152,15 +171,34 @@ def save(products, inventory, orders):
     return stocked
 
 
+def wait_limit(text):
+    try:
+        seconds = float(text)
+    except ValueError:
+        seconds = -1
+    if not 0 <= seconds < float("inf"):
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number of seconds from 0 up")
+    return seconds
+
+
 def main():
     parser = argparse.ArgumentParser(description="Load the product catalog from a CSV file.")
     parser.add_argument("path", nargs="?", type=Path, default=DEFAULT_FILE)
-    products = read_products(parser.parse_args().path)
+    parser.add_argument(
+        "--wait",
+        metavar="SECONDS",
+        type=wait_limit,
+        default=60,
+        help="how long to wait for missing tables (default: %(default)s)",
+    )
+    arguments = parser.parse_args()
+    products = read_products(arguments.path)
     inventory_settings = read_settings("INVENTORY_POSTGRES_", INVENTORY_DEFAULTS)
     order_settings = read_settings("POSTGRES_", ORDER_DEFAULTS)
 
     with connect(inventory_settings) as inventory, connect(order_settings) as orders:
         try:
+            wait_for_tables({"inventory_items": inventory, "products": orders}, arguments.wait)
             stocked = save(products, inventory, orders)
         except psycopg.Error as error:
             sys.exit(f"The load did not finish. It is safe to run it again.\n{error}")

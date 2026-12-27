@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Checks that a fresh clone starts with one command: copies the project without .env and jars,
 # checks the Compose configuration, starts everything under its own name, loads data/catalog.csv
-# and orders a product from it. Needs uv for the load. Docker picks the test ports on 127.0.0.1.
+# and a file of its own with Docker, and orders a product. Docker picks the test port on 127.0.0.1.
 # Writes the proof to target/verify-start/report.md.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 docker_app=/Applications/Docker.app/Contents/Resources/bin
 if [ -d "$docker_app" ]; then export PATH="$docker_app:$PATH"; fi
-unset KAFKA_BOOTSTRAP_SERVERS ORDER_SERVICE_PORT UV_PROJECT UV_PROJECT_ENVIRONMENT
+unset KAFKA_BOOTSTRAP_SERVERS ORDER_SERVICE_PORT
 for variable in $(compgen -e | grep -E '^(((INVENTORY_|PAYMENT_)?POSTGRES|COMPOSE)_|PG)' || true); do unset "$variable"; done
 id=$(pwd | cksum | cut -d' ' -f1)
 name="start-$id"
@@ -34,7 +34,13 @@ sys.exit(code)' "$@"
 dc() {
   limit "$1" docker compose -p "$name" -f compose.yaml -f compose.override.yaml -f "$out/names.yaml" "${@:2}"
 }
-clean() { dc 180 down -v --rmi local --timeout 5 > "$out/cleanup.log" 2>&1; }
+containers() { limit 20 docker ps -aq --no-trunc --filter "label=com.docker.compose.project=$name"; }
+clean() {
+  local left
+  dc 180 --profile '*' down -v --rmi local --remove-orphans --timeout 5 > "$out/cleanup.log" 2>&1 || return 1
+  left=$(containers && limit 20 docker image ls -q --filter "reference=$name-*") || return 1
+  if [ -n "$left" ]; then echo "Still there: $left" >> "$out/cleanup.log"; return 1; fi
+}
 finish() {
   local code=$?
   if [ -n "$started" ]; then
@@ -55,10 +61,10 @@ config() {
 }
 check_config() {
   local problem
-  problem=$(python3 - "$out/plain.json" "$out/custom.json" "$out/alone.json" "$out/custom.env" <<'P'
+  problem=$(python3 - "$out/plain.json" "$out/custom.json" "$out/alone.json" "$out/loader.json" "$out/custom.env" <<'P'
 import json, sys
-plain, custom, alone = (json.load(open(path))["services"] for path in sys.argv[1:4])
-wanted = dict(line.split("=", 1) for line in open(sys.argv[4]).read().split())
+plain, custom, alone, every = (json.load(open(path))["services"] for path in sys.argv[1:5])
+wanted = dict(line.split("=", 1) for line in open(sys.argv[5]).read().split())
 databases = {
     "postgres": ("", "order-service"),
     "inventory-postgres": ("INVENTORY_", "inventory-service"),
@@ -99,6 +105,16 @@ for database, (prefix, app) in databases.items():
         if before != after:
             problem(f"{app} takes {key}={after} from .env, but that address only works outside Docker")
 expect("order-service", "the published port", published("order-service"), [wanted["ORDER_SERVICE_PORT"]])
+loader = every.get("load-products") or problem("there is no service load-products to load the products with")
+if loader.get("depends_on"):
+    problem("load-products has depends_on, so loading could start other containers")
+for database, prefix in ("postgres", ""), ("inventory-postgres", "INVENTORY_"):
+    actual = loader.get("environment") or {}
+    for key in "POSTGRES_DB", "POSTGRES_USER", "POSTGRES_PASSWORD":
+        expect("load-products", prefix + key, actual.get(prefix + key), wanted[prefix + key])
+    for key, value in ("POSTGRES_HOST", database), ("POSTGRES_PORT", "5432"):
+        if actual.get(prefix + key) != value:
+            problem(f"load-products has {prefix + key}={actual.get(prefix + key)}, expected {value} inside Docker")
 P
 ) || fail "the Compose configuration could not be checked"
   if [ -n "$problem" ]; then fail "$problem"; fi
@@ -108,10 +124,14 @@ check_names() {
   problem=$(python3 - "$out/started.json" "$name" <<'P'
 import json, sys
 config, name = json.load(open(sys.argv[1])), sys.argv[2]
-wanted = {"postgres": [5432], "inventory-postgres": [5432], "order-service": [8080]}
+wanted = {"order-service": [8080]}
+if "load-products" not in config["services"]:
+    print("load-products was not checked. ", end="")
 for service, settings in config["services"].items():
     if "container_name" in settings:
         print(f"{service} has the fixed name {settings['container_name']}. ", end="")
+    if "build" in settings and "image" in settings:
+        print(f"{service} builds the fixed image {settings['image']}. ", end="")
     ports = settings.get("ports") or []
     for port in ports:
         if port.get("published") not in (None, "", "0"):
@@ -132,7 +152,7 @@ P
 read_port() {
   address=$(dc 20 port "$1" "$2") || address="no port"
   case "$address" in
-    127.0.0.1:[1-9]*) port=${address##*:} ;;
+    127.0.0.1:[1-9]*) ;;
     *) fail "$1 listens on $address, expected 127.0.0.1 and a port picked by Docker" ;;
   esac
 }
@@ -159,41 +179,39 @@ sys.exit(f"{path} has no suitable product. It needs one with a name used once, "
          f"a stock of at least {quantity}, and a price above 0 that keeps {quantity} of them below {limit}")
 P
 }
-load_settings() {
-  python3 - "$out/started.json" "$orders_port" "$stock_port" <<'P'
-import json, sys
-services = json.load(open(sys.argv[1]))["services"]
-for prefix, database, port in ("", "postgres", sys.argv[2]), ("INVENTORY_", "inventory-postgres", sys.argv[3]):
-    print(f"{prefix}POSTGRES_HOST=127.0.0.1")
-    print(f"{prefix}POSTGRES_PORT={port}")
-    for key in "POSTGRES_DB", "POSTGRES_USER", "POSTGRES_PASSWORD":
-        print(f"{prefix}{key}={services[database]['environment'][key]}")
-P
+load_products() {
+  local log="$out/$1.log" code=0; shift
+  dc "$load_limit" run --rm load-products "$@" > "$log" 2>&1 < /dev/null || code=$?
+  if [ "$code" != 0 ]; then tail -20 "$log" >&2; fi
+  if [ "$code" = 124 ]; then fail "'docker compose run --rm load-products $*' did not finish in $load_limit seconds"; fi
+  return "$code"
 }
-load_catalog() {
-  local setting
-  load_settings > "$out/load.env" || return 1
-  (
-    while IFS= read -r setting; do export "${setting?}"; done < "$out/load.env"
-    limit "$load_limit" uv run --no-env-file python scripts/seed_catalog.py
-  )
+refuse_file() {
+  local log=$1 path=$2 reason=$3 before after code=0
+  before=$(shop_contents) || fail "the products and stock could not be read before loading $path"
+  load_products "$log" "$path" || code=$?
+  if [ "$code" = 0 ]; then fail "'docker compose run --rm load-products $path' ended without an error. Log: target/verify-start/$log.log"; fi
+  grep -q "Cannot load .*$path: $reason" "$out/$log.log" \
+    || fail "the loader did not give the reason for refusing $path, expected '$reason'. Log: target/verify-start/$log.log"
+  after=$(shop_contents) || fail "the products and stock could not be read after loading $path"
+  [ "$after" = "$before" ] || fail "$path was refused, but the products or the stock changed"
 }
 find_product() {
   curl -fsS --max-time 30 "$url/api/products" > "$out/products.json" || return 1
-  python3 - "$out/products.json" "$product_name" "$price" "$currency" "$listed" <<'P'
+  python3 - "$out/products.json" "$@" <<'P'
 import json, sys
 from decimal import Decimal
 path, name, price, currency, listed = sys.argv[1:]
 with open(path, encoding="utf-8") as file:
     products = json.load(file, parse_float=Decimal)
 if len(products) != int(listed):
-    sys.exit(f"the API lists {len(products)} products, data/catalog.csv has {listed}")
+    sys.exit(f"the API lists {len(products)} products, expected {listed}")
 found = [product for product in products if product["name"] == name]
 if len(found) != 1:
     sys.exit(f"the API lists '{name}' {len(found)} times, expected once")
 actual = found[0]
 if (actual["price"], actual["currency"]) != (Decimal(price), currency):
-    sys.exit(f"the API sells '{name}' for {actual['price']} {actual['currency']}, data/catalog.csv says {price} {currency}")
+    sys.exit(f"the API sells '{name}' for {actual['price']} {actual['currency']}, the file says {price} {currency}")
 print(actual["id"])
 P
 }
@@ -205,6 +223,11 @@ check_running() {
       fail "$service is $state, expected running, 0 restarts. Logs: target/verify-start/apps.log"
     fi
   done
+}
+snapshot() {
+  local ids
+  ids=$(containers) || return 1
+  limit 20 docker inspect -f '{{.Name}} {{.Id}} {{.State.StartedAt}}' $ids | sort
 }
 wait_for() {
   local what=$1 expected=$2 end=$((SECONDS + wait_limit)) actual; shift 2
@@ -220,8 +243,10 @@ wait_for() {
 sql() { dc 20 exec -T "$1" sh -c 'psql -qtA -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"' sh "$2"; }
 state() { sql postgres "select status || '/' || payment_status from orders where id='$1'"; }
 total() { sql postgres "select total_amount || ' ' || currency from orders where id='$1'"; }
-available() { sql inventory-postgres "select available_quantity from inventory_items where product_id='$product'"; }
-stock_table() { sql inventory-postgres "select count(*) from inventory_items"; }
+available() { sql inventory-postgres "select available_quantity from inventory_items where product_id='$1'"; }
+shop_contents() {
+  sql postgres "select * from products order by id" && sql inventory-postgres "select * from inventory_items order by product_id"
+}
 health() { curl -fsS --max-time 5 "$url/actuator/health" | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])'; }
 post() { curl -fsS --max-time 30 -X POST "$url$1" -H 'Content-Type: application/json' -d "${2:-}"; }
 place_order() {
@@ -234,7 +259,6 @@ place_order() {
 }
 
 echo "# Proof that a fresh clone starts, $(date '+%Y-%m-%d %H:%M'), commit $(git rev-parse --short HEAD)" > "$report"
-command -v uv > /dev/null || fail "uv is not installed, and scripts/seed_catalog.py needs it"
 git ls-files -coz --exclude-standard | tar --null -T - -cf - | tar -xf - -C "$copy"
 cd "$copy"
 [ ! -e .env ] || fail "the copy has a .env file, so it is not like a fresh clone"
@@ -264,11 +288,13 @@ ORDER_SERVICE_PORT=30004
 E
 cp .env "$out/custom.env"
 config custom.json "with .env" config --format json
+config loader.json "with .env" --profile '*' config --format json
 rm .env
 check_config
 proof "Without .env, plain 'docker compose config' lists all seven services"
 proof "The database ports, Kafka's port and the order API port are limited to 127.0.0.1, with compose.yaml alone too"
 proof "Names, users, passwords and ports from .env replace the defaults in the databases and the services"
+proof "load-products is not one of the seven. It gets names, users and passwords from .env, but always reaches the databases inside Docker"
 config base.txt "without .env" -f compose.yaml config --services
 base=$(sort "$out/base.txt" | tr '\n' ' ')
 [ "$base" = "inventory-postgres kafka payment-postgres payment-service postgres " ] \
@@ -283,17 +309,14 @@ left=$((stock - quantity))
 
 {
   echo "services:"
-  for service in postgres inventory-postgres; do
-    echo "  $service: { container_name: !reset null, ports: !override ['127.0.0.1::5432'] }"
-  done
-  for service in payment-postgres kafka; do
+  for service in postgres inventory-postgres payment-postgres kafka; do
     echo "  $service: { container_name: !reset null, ports: !reset [] }"
   done
   for service in inventory-service payment-service; do echo "  $service: { container_name: !reset null }"; done
   echo "  order-service: { container_name: !reset null, ports: !override ['127.0.0.1::8080'] }"
   echo "networks: { commerce: { name: $name } }"
 } > "$out/names.yaml"
-dc 60 config --format json > "$out/started.json" || fail "the configuration with test names does not work"
+dc 60 --profile '*' config --format json > "$out/started.json" || fail "the configuration with test names does not work"
 check_names
 
 echo "Building and starting everything ..."
@@ -306,35 +329,54 @@ if [ "$code" != 0 ]; then
   if [ "$code" = 124 ]; then fail "'docker compose up -d --wait' did not finish in $start_limit seconds"; fi
   fail "'docker compose up -d --wait' ended with exit code $code. Logs: target/verify-start/start.log and apps.log"
 fi
+start_time=$((SECONDS - begin))
+before_loads=$(snapshot) || fail "the containers could not be listed after the start"
+running=$(cut -d' ' -f1 <<< "$before_loads")
+expected=$(for service in $everything; do echo "/$name-$service-1"; done | sort)
+[ "$running" = "$expected" ] || fail "'docker compose up -d --wait' made these containers, expected only the seven: $(tr '\n' ' ' <<< "$running")"
+
+load_products load || fail "'docker compose run --rm load-products' failed. Log: target/verify-start/load.log"
+grep -qF "Loaded $listed products. Added stock for $listed that had none." "$out/load.log" \
+  || fail "the first load did not add stock for all $listed products, so the shop was not empty after the start. Log: target/verify-start/load.log"
 check_running
-proof "'docker compose up -d --wait' built and started all seven containers in $((SECONDS - begin)) seconds"
-read_port postgres 5432; orders_port=$port
-read_port inventory-postgres 5432; stock_port=$port
+proof "'docker compose up -d --wait' built and started exactly the seven containers in $start_time seconds, and loaded nothing"
 read_port order-service 8080; url="http://$address"
 wait_for "order API health" UP health
 proof "The order API answers UP on $address"
-
-wait_for "number of products in stock" 0 stock_table
-code=0
-load_catalog > "$out/load.log" 2>&1 || code=$?
-if [ "$code" != 0 ]; then
-  tail -20 "$out/load.log" >&2
-  if [ "$code" = 124 ]; then fail "scripts/seed_catalog.py did not finish in $load_limit seconds"; fi
-  fail "scripts/seed_catalog.py ended with exit code $code. Log: target/verify-start/load.log"
-fi
-product=$(find_product 2>&1) || fail "$product"
-wait_for "stock of '$product_name' after the load" "$stock" available
-proof "scripts/seed_catalog.py loaded data/catalog.csv. The API lists $listed products, as many as the file"
+product=$(find_product "$product_name" "$price" "$currency" "$listed" 2>&1) || fail "$product"
+wait_for "stock of '$product_name' after the load" "$stock" available "$product"
+proof "'docker compose run --rm load-products' loaded data/catalog.csv. The API lists $listed products, as many as the file"
 proof "'$product_name' has the price ($price $currency) and the stock ($stock) from the file"
+
+own_name="Hand made test bowl"; own_price=7.35; own_currency=EUR; own_stock=17
+printf '%s\n' code,name,price,currency,stock "OWN-TEST-1,$own_name,$own_price,$own_currency,$own_stock" > data/my-products.csv
+chmod 600 data/my-products.csv
+load_products own data/my-products.csv \
+  || fail "'docker compose run --rm load-products data/my-products.csv' failed. Log: target/verify-start/own.log"
+own_product=$(find_product "$own_name" "$own_price" "$own_currency" "$((listed + 1))" 2>&1) || fail "$own_product"
+wait_for "stock of '$own_name' after the load" "$own_stock" available "$own_product"
+proof "'docker compose run --rm load-products data/my-products.csv' loaded a file that only its owner can read. '$own_name' has its price ($own_price $own_currency) and stock ($own_stock)"
+
+printf '%s\n' code,name,price,currency,stock 'BAD-TEST-1,Good row,1.00,USD,5' 'BAD-TEST-2,Bad row,-1.00,USD,5' > data/bad-products.csv
+refuse_file bad data/bad-products.csv "row 3: .*negative"
+proof "A file with a negative price was refused with its row and reason. Products and stock did not change"
+refuse_file missing data/no-such-file.csv "No such file"
+proof "A missing file was refused with the reason. Products and stock did not change"
+after_loads=$(snapshot) || fail "the containers could not be listed after the loads"
+if [ "$after_loads" != "$before_loads" ]; then
+  diff <(echo "$before_loads") <(echo "$after_loads") >&2 || true
+  fail "loading products started, replaced or left behind a container"
+fi
+proof "Loading left the seven containers alone: same IDs, same start times, and no loader container stayed behind"
 
 order=$(place_order "$quantity") || fail "the order API did not accept the normal order"
 wait_for "the normal order" CONFIRMED/COMPLETED state "$order"
 wait_for "the total of the normal order" "$expected_total $currency" total "$order"
-wait_for "stock after the normal order" "$left" available
+wait_for "stock after the normal order" "$left" available "$product"
 proof "An order for $quantity of '$product_name' was confirmed and paid. Its total is $expected_total $currency, $quantity times the price from the file. Stock went from $stock to $left"
 order=$(place_order $((left + 1))) || fail "the order API did not accept the order for too many"
 wait_for "the order for more than the stock" CANCELLED/NOT_STARTED state "$order"
-wait_for "stock after the cancelled order" "$left" available
+wait_for "stock after the cancelled order" "$left" available "$product"
 proof "An order for $((left + 1)) of '$product_name', one more than we have, was cancelled. Stock stayed at $left"
 check_running
 proof "All seven containers were still running at the end, with no restarts"
