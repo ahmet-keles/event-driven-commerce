@@ -8,10 +8,13 @@ The platform is a set of independently deployable Spring Boot services that
 communicate asynchronously over Apache Kafka. There are **three** services,
 each owning its own PostgreSQL database. Services never call each other
 synchronously and never share a database; the only integration point is Kafka.
+A small web page, **storefront**, uses the order API like any other client.
 
 ```mermaid
 flowchart LR
+    browser([browser])
     client([HTTP client])
+    storefront["storefront (:3000)<br/>nginx: shop page"]
 
     subgraph order["order-service (:8080)"]
         orderapi["REST API<br/>/api/products<br/>/api/orders"]
@@ -32,6 +35,8 @@ flowchart LR
     inventorytopic{{"inventory.events"}}
     paymenttopic{{"payment.events"}}
 
+    browser --> storefront
+    storefront -- "/api/" --> orderapi
     client --> orderapi
     orderapi --- orderdb
     orderdb -- "outbox publisher" --> ordertopic
@@ -55,6 +60,7 @@ mechanics.
 
 | Component | Image / module | Local endpoint | Notes |
 |---|---|---|---|
+| storefront | `nginx:1.30-alpine` | `http://localhost:${STOREFRONT_PORT:-3000}` | Compose service `storefront`; serves the page in `storefront/public` and passes `/api/` to order-service unchanged; healthcheck on the page |
 | order-service | `services/order-service` | `http://localhost:8080` | Spring MVC REST API + Actuator (`health`, `info`); runs as a Compose container built from its `Dockerfile` |
 | inventory-service | `services/inventory-service` | none | No web dependency; Kafka consumer/publisher process; runs as a Compose container built from its `Dockerfile` |
 | payment-service | `services/payment-service` | none | No web dependency; runs as a Compose container built from its `Dockerfile` |
@@ -64,8 +70,8 @@ mechanics.
 | Kafka | `apache/kafka:4.0.0` | `localhost:29092` | Compose service `kafka`, single-node KRaft (broker + controller), 3 default partitions, broker-API healthcheck |
 
 All Compose services join one bridge network and use
-`restart: unless-stopped`. The databases, Kafka and order-service declare
-healthchecks; inventory-service and payment-service deliberately do not (they
+`restart: unless-stopped`. The databases, Kafka, order-service and storefront
+declare healthchecks; inventory-service and payment-service deliberately do not (they
 expose nothing to probe), so `docker compose up -d --wait` returns once those
 healthchecks pass and the other two containers are running — the readiness of
 their Spring applications is confirmed from their logs, not by `--wait`. See
@@ -75,6 +81,21 @@ All three services are built on the Spring Boot `4.1.1` parent with
 `<java.version>21</java.version>`, use Flyway for schema migrations, and run
 with `spring.jpa.hibernate.ddl-auto=validate` — the JPA mappings are validated
 against the Flyway-managed schema at startup, never generated from it.
+
+## storefront responsibilities
+
+Source: `storefront/public` (HTML, CSS and JavaScript, no build step) and
+`storefront/nginx.conf`.
+
+1. **Keep the chosen products in the page until submit.** Each added item reserves
+   stock at once, and the API cannot remove an item. So the page creates the order,
+   adds the items and submits only when the customer submits.
+2. **Never order twice.** If adding an item fails, the next try uses a new order and
+   the old one is never submitted. If only the submit fails, the next try submits the
+   same order again.
+3. **Show the status.** The order id is in the page address. The page asks for the
+   order every 500 ms, for up to 30 seconds, until it is paid or cancelled.
+4. **No login.** Each order gets a new random customer id.
 
 ## order-service responsibilities
 
@@ -285,11 +306,13 @@ The rules, as coded in the aggregate:
 - **Flyway migrations** with `ddl-auto=validate` everywhere; schemas hardened
   with NOT NULL and CHECK constraints so no write path can persist an
   unrepresentable row.
-- **Testcontainers test suites** per service (order 273, inventory 99,
+- **Testcontainers test suites** per service (order 277, inventory 99,
   payment 73) plus a 17-test cross-service end-to-end suite that runs all
   three boot jars as containers against real Kafka and three PostgreSQL
   instances.
-- **GitHub Actions CI** running all four suites on Java 21 for every push to
+- **Browser tests** of the shop page: 57 with a faked API and 5 against the running
+  shop.
+- **GitHub Actions CI** running all of these tests for every push to
   `main` and every pull request — see
   [DEVELOPMENT.md](DEVELOPMENT.md#continuous-integration).
 

@@ -326,6 +326,72 @@ class OrderApiIntegrationTest extends PostgreSQLIntegrationTest {
     }
 
     @Test
+    void addItemAndSubmitReportPaymentStatus() throws Exception {
+        UUID orderId = createOrder(UUID.randomUUID());
+
+        String response = mockMvc.perform(post("/api/orders/{orderId}/items", orderId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(itemRequest(product("15.00"), 2)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paymentStatus").value("NOT_STARTED"))
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        orderService.markItemReserved(orderId, UUID.fromString(
+                objectMapper.readTree(response).get("items").get(0).get("id").asText()));
+
+        mockMvc.perform(post("/api/orders/{orderId}/submit", orderId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.paymentStatus").value("PENDING"));
+    }
+
+    @Test
+    void paidOrderReportsPaymentCompleted() throws Exception {
+        UUID orderId = confirmedOrder();
+
+        orderService.completePayment(orderId);
+
+        assertReported(orderId, "CONFIRMED", "COMPLETED");
+    }
+
+    @Test
+    void orderWithDeclinedPaymentReportsPaymentFailed() throws Exception {
+        UUID orderId = confirmedOrder();
+
+        orderService.failPayment(orderId);
+
+        assertReported(orderId, "CANCELLED", "FAILED");
+    }
+
+    @Test
+    void orderCancelledForStockReportsPaymentNotStarted() throws Exception {
+        UUID orderId = createOrder(UUID.randomUUID());
+        orderService.addItem(orderId, product("15.00"), 2);
+        orderService.submitOrder(orderId);
+
+        orderService.cancelOrder(orderId);
+
+        assertReported(orderId, "CANCELLED", "NOT_STARTED");
+    }
+
+    private UUID confirmedOrder() throws Exception {
+        UUID orderId = createOrder(UUID.randomUUID());
+        UUID itemId = orderService.addItem(orderId, product("15.00"), 2)
+                .getItems().getFirst().getId();
+        orderService.submitOrder(orderId);
+        orderService.markItemReserved(orderId, itemId);
+        return orderId;
+    }
+
+    private void assertReported(UUID orderId, String orderStatus, String paymentStatus) throws Exception {
+        mockMvc.perform(get("/api/orders/{orderId}", orderId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value(orderStatus))
+                .andExpect(jsonPath("$.paymentStatus").value(paymentStatus));
+    }
+
+    @Test
     void createAnswerShowsPaymentStatus() throws Exception {
         mockMvc.perform(post("/api/orders")
                         .contentType(MediaType.APPLICATION_JSON)

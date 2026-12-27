@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shop</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <h1>Shop</h1>
+  <p id="alert" role="alert"></p>
+
+  <main id="shop" hidden>
+    <section aria-labelledby="products-title">
+      <h2 id="products-title">Products</h2>
+      <p id="loading">Loading the products</p>
+      <div id="no-products" hidden>
+        <p>This shop has no products yet. Load them with this command, then reload the page:</p>
+        <pre><code>docker compose run --rm load-products</code></pre>
+      </div>
+      <fieldset>
+        <ul id="products" role="list" aria-labelledby="products-title"></ul>
+      </fieldset>
+    </section>
+
+    <a id="jump" href="#order">Your order (0)</a>
+
+    <section id="order" aria-labelledby="order-title">
+      <h2 id="order-title" tabindex="-1">Your order</h2>
+      <p id="nothing-chosen">Nothing chosen yet.</p>
+      <fieldset>
+        <ul id="chosen" role="list"></ul>
+      </fieldset>
+      <p id="total" class="total" aria-live="polite"></p>
+      <button id="submit" type="button" class="primary" disabled>Submit order</button>
+    </section>
+  </main>
+
+  <main id="watch" hidden>
+    <h2 id="watch-title" tabindex="-1">Order status</h2>
+    <p id="status" role="status"></p>
+    <p id="watch-total" class="total"></p>
+    <div id="slow" aria-live="polite"></div>
+    <p><a href="/">Start a new order</a></p>
+  </main>
+
+  <template id="product-row">
+    <li>
+      <span class="name"></span>
+      <span class="price"></span>
+      <button type="button">Add</button>
+    </li>
+  </template>
+
+  <template id="chosen-row">
+    <li>
+      <span class="name"></span>
+      <input type="number" min="1" step="1" value="1">
+      <button type="button">Remove</button>
+      <p class="hint"></p>
+    </li>
+  </template>
+
+  <template id="slow-note">
+    <p>This is taking longer than usual</p>
+    <button type="button">Check again</button>
+  </template>
+</body>
+</html>

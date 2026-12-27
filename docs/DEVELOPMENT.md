@@ -14,7 +14,8 @@ The rest is for development and tests.
 |---|---|
 | **Docker** (Docker Desktop, Colima, or any Docker-API-compatible engine) | Builds and runs the whole shop via Compose, **and** is required for the test suites — the integration tests use Testcontainers and start real containers. |
 | **Git** | Source control. |
-| **[uv](https://docs.astral.sh/uv/)** | Only for the Python tests, and for running the Python scripts outside Docker. |
+| **[uv](https://docs.astral.sh/uv/)** | Only for the Python and browser tests, and for running the Python scripts outside Docker. |
+| **Google Chrome** | Only for the browser tests of the shop page. |
 | **Java 21** | Only for running a service or the Java tests on the host. All three services' `pom.xml` files set `<java.version>21</java.version>` and inherit the Spring Boot `4.1.1` parent, whose baseline is Java 21. The build will not run on an older JDK. |
 
 No local Maven installation is needed: use the `./mvnw` wrapper inside each
@@ -38,15 +39,19 @@ line endings, which break the image build. After you pull, delete
 
 ```
 compose.yaml                    postgres, inventory-postgres, payment-postgres, kafka, payment-service
-compose.override.yaml           adds order-service, inventory-service and the load-products command
+compose.override.yaml           adds order-service, inventory-service, storefront and the load-products command
 .env.example                    the Compose defaults, to copy and change
-.github/workflows/ci.yml        CI: service suites, e2e, Python checks, one-command start
+.github/workflows/ci.yml        CI: service suites, e2e, Python checks, one-command start, shop page
 data/catalog.csv                the included products (your own file goes in data/ too)
 docs/                           this documentation
 integration-tests/              cross-service e2e suite
 scripts/seed_catalog.py         loads products and stock from a CSV file
 scripts/Dockerfile              the image that load-products runs that script in
 scripts/verify-start.sh         proves that a fresh copy starts with one command
+scripts/verify-storefront.sh    orders from the shop page in a real browser
+storefront/public/              the shop page: HTML, CSS and JavaScript, no build step
+storefront/nginx.conf           serves the page and passes /api/ to order-service
+storefront/tests/               browser tests of the page
 services/order-service/         Spring Boot app, REST API + Kafka
 services/inventory-service/     Spring Boot app, Kafka only (no HTTP)
 services/payment-service/       Spring Boot app, Kafka only (no HTTP)
@@ -85,6 +90,7 @@ terminal for them, as shown in the steps below.
 | `PAYMENT_POSTGRES_HOST` | payment database | not used | `127.0.0.1` |
 | `PAYMENT_POSTGRES_PORT` | payment database, published port | `5435` | `5435` |
 | `ORDER_SERVICE_PORT` | order API, published port | `8080` | not used, the service listens on `8080` |
+| `STOREFRONT_PORT` | shop page, published port | `3000` | not used |
 | `KAFKA_BOOTSTRAP_SERVERS` | Kafka address | not used | `localhost:29092` |
 
 "On the host" means a service started with `./mvnw`, or a Python script. Each
@@ -109,9 +115,9 @@ back, or run `docker compose down -v` and start again. **That deletes all data.*
 docker compose up -d --wait
 ```
 
-This starts all three services, Kafka and the three databases. The first run
-downloads the base images and builds the service images, so it takes longer. The
-jars are built inside the images, so Java is not needed. After you change or pull
+This starts the shop page, all three services, Kafka and the three databases. The
+first run downloads the base images and builds the service images, so it takes
+longer. The jars are built inside the images, so Java is not needed. After you change or pull
 service code, add `--build`: Compose does not rebuild an existing image by itself.
 
 `docker compose` reads `compose.yaml` and `compose.override.yaml` together. The
@@ -125,14 +131,16 @@ containers below run on the `commerce-net` bridge network, all with
 | `payment-postgres` | `commerce-payment-postgres` | `${PAYMENT_POSTGRES_PORT:-5435}` → 5432 | `pg_isready` over TCP, 15 s start period |
 | `kafka` | `commerce-kafka` | `29092` (EXTERNAL listener) | `kafka-broker-api-versions.sh`, 30 s start period |
 | `order-service` | `commerce-order-service` | `${ORDER_SERVICE_PORT:-8080}` → 8080 | `/actuator/health`, 40 s start period |
+| `storefront` | `commerce-storefront` | `${STOREFRONT_PORT:-3000}` → 80 | the page itself |
 | `inventory-service` | `commerce-inventory-service` | — (no HTTP surface) | none |
 | `payment-service` | `commerce-payment-service` | — (no HTTP surface) | none |
 
 All published ports listen only on this computer (`127.0.0.1`). Each service
-starts after its own database and Kafka are healthy.
+starts after its own database and Kafka are healthy. The page starts after
+order-service is healthy.
 
-`--wait` returns when the databases, Kafka and order-service are healthy and the
-other two containers are **running**. inventory-service and payment-service have
+`--wait` returns when the databases, Kafka, order-service and storefront are
+healthy and the other two containers are **running**. inventory-service and payment-service have
 no HTTP surface to probe, so `--wait` does **not** prove that they are ready.
 Look at their logs for `Started InventoryServiceApplication` and
 `Started PaymentServiceApplication`:
@@ -163,7 +171,25 @@ docker compose ps          # includes each container's health status
 docker compose logs -f kafka
 ```
 
-## 3. Use the order API
+## 3. Use the shop
+
+### The page
+
+The page is on `http://localhost:3000`, or on your `STOREFRONT_PORT` if you set one.
+A new shop has no products, and the page shows the command that
+[loads them](#load-the-product-catalog). Add products, submit the order and watch
+its status until it is paid or cancelled. The order id is in the page address, so
+you can reload the page.
+
+nginx serves the files in `storefront/public/` straight from your copy of the
+project. Change one and reload the page to see it. After a change to
+`storefront/nginx.conf`, run `docker compose restart storefront`.
+
+The page uses the order API below, through `/api/` on its own address. The API cannot
+cancel an order. So if adding a product fails halfway, the unfinished order keeps its
+reserved stock.
+
+### The order API
 
 The API listens on `http://localhost:8080`, or on your `ORDER_SERVICE_PORT` if you
 set one for Docker.
@@ -264,6 +290,9 @@ the result.
 inventory-service has **no HTTP endpoint and no actuator** — it is a Kafka
 consumer/publisher process. Verify it by watching its log (`Processed inventory
 reservation for order …`) or by querying its database.
+
+The shop page is not part of this setup, because it needs the order-service
+container. Use the API on port `8080`.
 
 To go back, stop both services with Ctrl+C and run `docker compose up -d --wait`.
 
@@ -474,6 +503,37 @@ running shop, and it removes them at the end. It proves that:
 The proof is in `target/verify-start/report.md`. The `start` job on GitHub runs the
 same script on every pull request into `main`.
 
+## Check the shop page
+
+```bash
+bash scripts/verify-storefront.sh
+```
+
+It starts a fresh copy like the script above, with its own names and a free port,
+and uses the page in a real browser. It also needs uv and Google Chrome. It proves
+that:
+
+- the empty shop shows the load command, and after loading the page lists the whole
+  catalog
+- a normal order is paid, one of 1000.00 or more is declined, and a sold-out product
+  is cancelled
+- the page handles wrong quantities, errors, retries and reloads. These 57 tests use
+  a faked API. The other 5 use the running shop
+- a second start loads nothing and keeps a changed price and stock
+- the page still reaches order-service after that container gets a new address
+
+The proof is in `target/verify-storefront/report.md`. The `storefront` job on GitHub
+runs the same script. `scripts/check.sh` does not run the browser tests.
+
+While you work on the page, you can run only the tests with the faked API against
+your running shop:
+
+```bash
+uv sync --group browser
+STOREFRONT_URL=http://127.0.0.1:3000 uv run --no-sync pytest storefront/tests \
+  -m "not running_shop and not empty_shop"
+```
+
 ## Running the test suites
 
 The suites are independent; run each from its own service directory. **Docker
@@ -538,7 +598,7 @@ Run a single class or method with the Surefire filter:
   `docker pull postgres:17-alpine && docker pull apache/kafka:4.0.0`
   (plus `docker pull eclipse-temurin:21-jre` for the e2e suite).
 - *Port conflicts* — Testcontainers uses random host ports and does not clash
-  with the Compose stack; conflicts on `5433`/`5434`/`5435`/`8080`/`29092` come
+  with the Compose stack; conflicts on `3000`/`5433`/`5434`/`5435`/`8080`/`29092` come
   from another Compose stack, a service on the host, or a local PostgreSQL/Kafka
   install.
 
@@ -558,6 +618,9 @@ targeting `main`:
 - An independent `start` job that runs
   `scripts/verify-start.sh` ([what it proves](#check-the-one-command-start)). If
   it fails, the job prints the proof and the logs.
+- An independent `storefront` job that runs `scripts/verify-storefront.sh`
+  ([what it proves](#check-the-shop-page)) with the Chrome that the runner has. If it
+  fails, the job prints the proof and the logs too.
 - In the matrix and `e2e` jobs, `actions/setup-java@v4` with the Temurin
   distribution, `java-version: '21'`, and a per-job Maven cache: each matrix leg
   keys on its own service's `pom.xml`, and the `e2e` job keys on the `pom.xml` files of everything it
@@ -570,12 +633,12 @@ targeting `main`:
   instead of a Testcontainers startup error buried in a test log.
 - `./mvnw -B --no-transfer-progress test` in the module directory — the same
   command you run locally.
-- 30-minute timeout per job, 45 minutes for `start`, and read-only `contents`
+- 30-minute timeout per job, 45 minutes for `start` and `storefront`, and read-only `contents`
   permission.
 
 No further Docker setup is needed: `ubuntu-latest` runners ship with a running
 Docker daemon, which is all Testcontainers requires to start the PostgreSQL and
-Kafka containers. Only the `start` job uses the Compose files. No job needs a
+Kafka containers. Only the `start` and `storefront` jobs use the Compose files. No job needs a
 `.env` file.
 
 CI runs the same commands you run locally, so a green `./mvnw test` in each
