@@ -129,11 +129,11 @@ public class Order {
      * {@code PENDING -> CONFIRMED} transition, which requires the client to
      * have explicitly submitted the order first AND every item to be
      * reserved — the explicit signal the service layer uses to emit
-     * {@code ORDER_CONFIRMED} exactly once. A reservation on an order still
+     * {@code ORDER_CONFIRMED} at most once. A reservation on an order still
      * being assembled records the item and returns {@code false}; the
-     * confirming call is then the submit. Confirmation also starts the
-     * payment leg by moving {@code paymentStatus} to {@code PENDING} in the
-     * same mutation.
+     * confirming call is then the submit. Confirmation also moves
+     * {@code paymentStatus} in the same mutation: to {@code PENDING}, which
+     * starts the payment leg, or to {@code NOT_REQUIRED} when the total is 0.
      */
     public boolean markItemReserved(UUID orderItemId) {
         if (status != OrderStatus.PENDING) {
@@ -171,12 +171,13 @@ public class Order {
      *     {@link EmptyOrderSubmissionException}) and stays unsubmitted;</li>
      * <li>when every item is already reserved at submission time, the
      *     submit itself performs PENDING -&gt; CONFIRMED (and opens the
-     *     payment leg), so reservations that finished before the client
-     *     submitted confirm immediately in the submitting transaction. The
-     *     service layer detects that case as {@code submit() == true} plus a
-     *     CONFIRMED status: a {@code true} submit implies the order was not
-     *     previously confirmed, so a CONFIRMED status afterwards can only
-     *     have been produced by this call.</li>
+     *     payment leg if the total is above 0), so reservations that
+     *     finished before the client submitted confirm immediately in the
+     *     submitting transaction. The service layer detects that case as
+     *     {@code submit() == true} plus a CONFIRMED status: a {@code true}
+     *     submit implies the order was not previously confirmed, so a
+     *     CONFIRMED status afterwards can only have been produced by this
+     *     call.</li>
      * </ul>
      */
     public boolean submit() {
@@ -204,12 +205,15 @@ public class Order {
      * The single confirmation site: both a final reservation and a submit
      * over fully-reserved items funnel through here, so the
      * PENDING -> CONFIRMED transition and the payment kickoff can never
-     * happen separately or twice.
+     * happen separately or twice. An order with a total of 0 confirms
+     * without a payment.
      */
     private boolean confirmIfSubmittedAndFullyReserved() {
         if (submitted && allItemsReserved()) {
             status = OrderStatus.CONFIRMED;
-            paymentStatus = PaymentStatus.PENDING;
+            paymentStatus = totalAmount.signum() == 0
+                    ? PaymentStatus.NOT_REQUIRED
+                    : PaymentStatus.PENDING;
             return true;
         }
 

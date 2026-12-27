@@ -7,15 +7,20 @@ import com.ahmetkeles.orderservice.repository.OrderRepository;
 import com.ahmetkeles.orderservice.service.OrderService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import tools.jackson.databind.JsonNode;
@@ -320,6 +325,132 @@ class OrderApiIntegrationTest extends PostgreSQLIntegrationTest {
         assertEquals(itemAddedEventsBefore, itemAddedEventCount(orderId));
     }
 
+    @Test
+    void createAnswerShowsPaymentStatus() throws Exception {
+        mockMvc.perform(post("/api/orders")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"customerId\":\"%s\",\"currency\":\"USD\"}"
+                                .formatted(UUID.randomUUID())))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.paymentStatus").value("NOT_STARTED"));
+    }
+
+    @Test
+    void getAnswerShowsPaymentStatus() throws Exception {
+        assertStoredPaymentStatus(createOrder(UUID.randomUUID()), "NOT_STARTED");
+    }
+
+    @Test
+    void addItemAnswerShowsPaymentStatus() throws Exception {
+        addItem(createOrder(UUID.randomUUID()), "1")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paymentStatus").value("NOT_STARTED"));
+    }
+
+    @Test
+    void submitAnswerShowsPaymentStatus() throws Exception {
+        UUID orderId = createOrder(UUID.randomUUID());
+        addItem(orderId, "1").andExpect(status().isOk());
+
+        mockMvc.perform(post("/api/orders/{orderId}/submit", orderId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paymentStatus").value("NOT_STARTED"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"15.00, PENDING", "0.00, NOT_REQUIRED"})
+    void getAnswerShowsPaymentStatusOfConfirmedOrder(
+            String price, String paymentStatus) throws Exception {
+        UUID orderId = createOrder(UUID.randomUUID());
+        UUID itemId = orderService.addItem(orderId, product(price), 1)
+                .getItems().getFirst().getId();
+        orderService.submitOrder(orderId);
+        orderService.markItemReserved(orderId, itemId);
+
+        assertStoredPaymentStatus(orderId, paymentStatus);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0.5", "1.5", "2.000001", "1.5e0"})
+    void rejectsFractionalQuantityWithoutStoringAnything(String quantity)
+            throws Exception {
+        assertQuantityRejected(quantity)
+                .andExpect(jsonPath("$.error").value("validation_error"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0", "-1"})
+    void rejectsNonPositiveQuantityWithoutStoringAnything(String quantity)
+            throws Exception {
+        assertQuantityRejected(quantity)
+                .andExpect(jsonPath("$.error").value("validation_error"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\"abc\"", "\"1.5\"", "null", "99999999999"})
+    void rejectsUnreadableQuantityWithoutStoringAnything(String quantity)
+            throws Exception {
+        assertQuantityRejected(quantity);
+    }
+
+    @Test
+    void rejectsMissingQuantityWithoutStoringAnything() throws Exception {
+        assertItemRejected("{\"productId\":\"%s\"}".formatted(product("15.00")));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"1.0, 1", "2, 2", "\"2\", 2", "1e0, 1"})
+    void storesWholeQuantity(String quantity, int stored) throws Exception {
+        UUID orderId = createOrder(UUID.randomUUID());
+
+        addItem(orderId, quantity)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].quantity").value(stored));
+
+        Order order = orderRepository.findWithItemsById(orderId).orElseThrow();
+        assertEquals(1, order.getItems().size());
+        assertEquals(stored, order.getItems().getFirst().getQuantity());
+    }
+
+    private void assertStoredPaymentStatus(UUID orderId, String paymentStatus)
+            throws Exception {
+        mockMvc.perform(get("/api/orders/{orderId}", orderId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paymentStatus").value(paymentStatus));
+    }
+
+    private ResultActions assertQuantityRejected(String quantity)
+            throws Exception {
+        return assertItemRejected(itemRequest(product("15.00"), quantity));
+    }
+
+    private ResultActions assertItemRejected(String body) throws Exception {
+        UUID orderId = createOrder(UUID.randomUUID());
+        Long versionBefore = orderRepository.findWithItemsById(orderId)
+                .orElseThrow().getVersion();
+
+        ResultActions answer = postItem(orderId, body);
+
+        Order after = orderRepository.findWithItemsById(orderId).orElseThrow();
+        assertAll(
+                () -> answer.andExpect(status().isBadRequest()),
+                () -> assertEquals(0, after.getItems().size()),
+                () -> assertEquals(versionBefore, after.getVersion()),
+                () -> assertEquals(0, itemAddedEventCount(orderId)));
+        return answer;
+    }
+
+    private ResultActions addItem(UUID orderId, String quantity)
+            throws Exception {
+        return postItem(orderId, itemRequest(product("15.00"), quantity));
+    }
+
+    private ResultActions postItem(UUID orderId, String body) throws Exception {
+        return mockMvc.perform(post("/api/orders/{orderId}/items", orderId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body));
+    }
+
     private long itemAddedEventCount(UUID orderId) {
         return outboxEventRepository.findAll().stream()
                 .filter(event -> orderId.equals(event.getAggregateId()))
@@ -340,7 +471,11 @@ class OrderApiIntegrationTest extends PostgreSQLIntegrationTest {
     }
 
     private String itemRequest(UUID productId, int quantity) {
-        return "{\"productId\":\"%s\",\"quantity\":%d}"
+        return itemRequest(productId, String.valueOf(quantity));
+    }
+
+    private String itemRequest(UUID productId, String quantity) {
+        return "{\"productId\":\"%s\",\"quantity\":%s}"
                 .formatted(productId, quantity);
     }
 }

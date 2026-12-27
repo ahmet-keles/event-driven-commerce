@@ -94,11 +94,11 @@ Source: `services/order-service/src/main/java/com/ahmetkeles/orderservice`
    |---|---|---|
    | `GET` | `/api/products` | Returns `id`, `name`, `price` and `currency` of every product, sorted by name; an empty list when there are none |
    | `POST` | `/api/orders` | Creates a `PENDING` order from `{customerId, currency}`, returns `201` |
-   | `GET` | `/api/orders/{orderId}` | Returns the order with its items, submission flag, and status |
-   | `POST` | `/api/orders/{orderId}/items` | Adds `{productId, quantity}` at the catalog price; a `unitPrice` in the request is ignored; allowed only while the order is `PENDING` **and not yet submitted** |
+   | `GET` | `/api/orders/{orderId}` | Returns the order with its items, submission flag, status, and `paymentStatus`; the other order answers have the same fields |
+   | `POST` | `/api/orders/{orderId}/items` | Adds `{productId, quantity}` at the catalog price; `quantity` must be a whole number above 0, so `1.0` is stored as 1 and `1.5` is refused; a `unitPrice` in the request is ignored; allowed only while the order is `PENDING` **and not yet submitted** |
    | `POST` | `/api/orders/{orderId}/submit` | Finalizes assembly; requires at least one item; duplicate submits are no-ops |
 
-   `RestExceptionHandler` maps everything to `ApiError {status, error, message}`:
+   `RestExceptionHandler` maps these to `ApiError {status, error, message}`:
 
    | HTTP | `error` | When |
    |---|---|---|
@@ -108,12 +108,12 @@ Source: `services/order-service/src/main/java/com/ahmetkeles/orderservice`
    | `409` | `order_not_modifiable` | `addItem` on a submitted or terminal order; `submit` on a cancelled order |
    | `409` | `order_empty` | `submit` on an order with no items |
    | `409` | `concurrent_modification` | An optimistic-lock race lost to a concurrent write; the client retries |
-   | `400` | `validation_error` / `invalid_argument` | Bean-validation, path-type, or argument failures |
+   | `400` | `validation_error` / `invalid_argument` | Bean-validation (such as a quantity of `0` or `1.5`), path-type, or argument failures. A body that cannot be read, such as a quantity of `"abc"` or none at all, also gets `400`, but with the Spring error body instead of `ApiError` |
 
 3. **Write outbox events in the same transaction as the state change.**
    `ORDER_CREATED` with the order, `ORDER_ITEM_ADDED` with each item,
-   `ORDER_CONFIRMED` with the confirming transition, `ORDER_CANCELLED` with
-   each cancellation — each emitted exactly once, in the transaction that
+   `ORDER_CONFIRMED` with the confirming transition (not for a total of 0),
+   `ORDER_CANCELLED` with each cancellation — each emitted exactly once, in the transaction that
    performed the transition.
 4. **Publish the outbox to Kafka** (`order.events`) through the shared
    multi-replica-safe publisher.
@@ -135,11 +135,12 @@ Source: `services/order-service/src/main/java/com/ahmetkeles/orderservice`
 
 ### order-service schema
 
-Migrations `V1`–`V9`: the order and item tables, the outbox, per-item
+Migrations `V1`–`V10`: the order and item tables, the outbox, per-item
 `reserved` flags, the `processed_events` ledger, the optimistic-lock
 `version`, the `submitted` flag, the `payment_status` column, a hardening
 pass (NOT NULL and CHECK constraints, publisher-shaped partial indexes,
-retention indexes), and the `products` table.
+retention indexes), the `products` table, and the `NOT_REQUIRED` payment
+status.
 
 ## inventory-service responsibilities
 
@@ -213,7 +214,8 @@ CHECKs), `processed_events`, the outbox, and retention indexes.
 ## Order lifecycle
 
 `OrderStatus`: `PENDING`, `CONFIRMED`, `CANCELLED`. Orthogonally,
-`payment_status`: `NOT_STARTED`, `PENDING`, `COMPLETED`, `FAILED`.
+`payment_status`: `NOT_STARTED`, `PENDING`, `COMPLETED`, `FAILED`,
+`NOT_REQUIRED`.
 
 ```
         POST /api/orders
@@ -230,8 +232,9 @@ CHECKs), `processed_events`, the outbox, and retention indexes.
          ┌───────────┐                                       ▼
          │ CONFIRMED │  payment_status → PENDING       ┌───────────┐
          └───────────┘  ORDER_CONFIRMED emitted        │ CANCELLED │
-               │                                       └───────────┘
-   PAYMENT_COMPLETED → payment_status COMPLETED              ▲
+               │         (total 0: → NOT_REQUIRED,     └───────────┘
+               │          no event, ends here)               ▲
+   PAYMENT_COMPLETED → payment_status COMPLETED              │
    PAYMENT_FAILED    → payment_status FAILED ────────────────┘
                        (order cancelled, ORDER_CANCELLED emitted,
                         inventory released)
@@ -249,6 +252,12 @@ The rules, as coded in the aggregate:
   being assembled; reservations that finish before submission confirm inside
   the submitting transaction itself. The same mutation opens the payment leg
   and emits `ORDER_CONFIRMED`, exactly once.
+- **A free order skips the payment.** An order with a total of 0 confirms with
+  `payment_status` `NOT_REQUIRED`. It emits no `ORDER_CONFIRMED`, so
+  payment-service is never asked to charge it, and a payment message for it
+  changes nothing.
+  It still needs stock. An order with a free and a paid product has a total
+  above 0, so it is paid as usual.
 - **Terminal states latch.** A confirmed order is never cancelled by a late
   reservation failure; a cancelled order is never confirmed by a late
   reservation. The one exception is deliberate: `PAYMENT_FAILED` cancels a
@@ -276,7 +285,7 @@ The rules, as coded in the aggregate:
 - **Flyway migrations** with `ddl-auto=validate` everywhere; schemas hardened
   with NOT NULL and CHECK constraints so no write path can persist an
   unrepresentable row.
-- **Testcontainers test suites** per service (order 235, inventory 99,
+- **Testcontainers test suites** per service (order 273, inventory 99,
   payment 73) plus a 17-test cross-service end-to-end suite that runs all
   three boot jars as containers against real Kafka and three PostgreSQL
   instances.
