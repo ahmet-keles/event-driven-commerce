@@ -77,6 +77,10 @@ final class OrderApi {
      * submit races the consumer's reservation writes to the same order row.
      */
     JsonNode submit(UUID orderId) {
+        return submit(orderId, 200);
+    }
+
+    JsonNode submit(UUID orderId, int expectedStatus) {
         HttpRequest request = postRequest(
                 "/api/orders/" + orderId + "/submit", "");
 
@@ -89,7 +93,7 @@ final class OrderApi {
             response = exchange(request);
         }
 
-        return assertStatusAndParse(request, response, 200);
+        return assertStatusAndParse(request, response, expectedStatus);
     }
 
     JsonNode getOrder(UUID orderId) {
