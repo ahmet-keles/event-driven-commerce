@@ -15,7 +15,7 @@ The rest is for development and tests.
 | **Docker** (Docker Desktop, Colima, or any Docker-API-compatible engine) | Builds and runs the whole shop via Compose, **and** is required for the test suites — the integration tests use Testcontainers and start real containers. |
 | **Git** | Source control. |
 | **[uv](https://docs.astral.sh/uv/)** | Only for the Python and browser tests, and for running the Python scripts outside Docker. |
-| **Google Chrome** | Only for the browser tests of the shop page. |
+| **Google Chrome** | Only for the browser tests of the shop page and the admin page. |
 | **Java 21** | Only for running a service or the Java tests on the host. All three services' `pom.xml` files set `<java.version>21</java.version>` and inherit the Spring Boot `4.1.1` parent, whose baseline is Java 21. The build will not run on an older JDK. |
 
 No local Maven installation is needed: use the `./mvnw` wrapper inside each
@@ -39,9 +39,9 @@ line endings, which break the image build. After you pull, delete
 
 ```
 compose.yaml                    postgres, inventory-postgres, payment-postgres, kafka, payment-service
-compose.override.yaml           adds order-service, inventory-service, storefront and the load-products command
+compose.override.yaml           adds order-service, inventory-service, storefront, admin and the load-products command
 .env.example                    the Compose defaults, to copy and change
-.github/workflows/ci.yml        CI: service suites, e2e, Python checks, one-command start, shop page
+.github/workflows/ci.yml        CI: service suites, e2e, Python checks, one-command start, shop page, admin page
 .github/workflows/quick-start.yml   CI: the quick start on an empty machine
 data/catalog.csv                the included products (your own file goes in data/ too)
 docs/                           this documentation
@@ -54,6 +54,12 @@ scripts/verify-quick-start.sh   runs the commands of the quick start on an empty
 storefront/public/              the shop page: HTML, CSS and JavaScript, no build step
 storefront/nginx.conf           serves the page and passes /api/ to order-service
 storefront/tests/               browser tests of the page
+scripts/verify-admin.sh         checks the admin page in a real browser
+admin/app.py                    the admin page's server: reads both databases and Kafka
+admin/public/                   the admin page: HTML, CSS and JavaScript, no build step
+admin/requirements.txt          the admin page's own packages, with exact versions
+admin/Dockerfile                the image that the admin page runs in
+admin/tests/                    tests of the admin page
 services/order-service/         Spring Boot app, REST API + Kafka
 services/inventory-service/     Spring Boot app, Kafka only (no HTTP)
 services/payment-service/       Spring Boot app, Kafka only (no HTTP)
@@ -93,6 +99,7 @@ terminal for them, as shown in the steps below.
 | `PAYMENT_POSTGRES_PORT` | payment database, published port | `5435` | `5435` |
 | `ORDER_SERVICE_PORT` | order API, published port | `8080` | not used, the service listens on `8080` |
 | `STOREFRONT_PORT` | shop page, published port | `3000` | not used |
+| `ADMIN_PORT` | admin page, published port | `3001` | not used |
 | `KAFKA_PORT` | Kafka, published port | `29092` | not used, set the port in `KAFKA_BOOTSTRAP_SERVERS` |
 | `KAFKA_BOOTSTRAP_SERVERS` | Kafka address | not used | `localhost:29092` |
 
@@ -118,8 +125,8 @@ back, or run `docker compose down -v` and start again. **That deletes all data.*
 docker compose up -d --wait
 ```
 
-This starts the shop page, all three services, Kafka and the three databases. The
-first run downloads the base images and builds the service images, so it takes
+This starts the shop page, the admin page, all three services, Kafka and the three
+databases. The first run downloads the base images and builds the service images, so it takes
 longer. The jars are built inside the images, so Java is not needed. After you change or pull
 service code, add `--build`: Compose does not rebuild an existing image by itself.
 
@@ -135,14 +142,16 @@ containers below run on the `commerce-net` bridge network, all with
 | `kafka` | `commerce-kafka` | `${KAFKA_PORT:-29092}` → 29092 (EXTERNAL listener) | `kafka-broker-api-versions.sh`, 30 s start period |
 | `order-service` | `commerce-order-service` | `${ORDER_SERVICE_PORT:-8080}` → 8080 | `/actuator/health`, 300 s start period |
 | `storefront` | `commerce-storefront` | `${STOREFRONT_PORT:-3000}` → 80 | the page itself |
+| `admin` | `commerce-admin` | `${ADMIN_PORT:-3001}` → 8000 | `/health` |
 | `inventory-service` | `commerce-inventory-service` | — (no HTTP surface) | none |
 | `payment-service` | `commerce-payment-service` | — (no HTTP surface) | none |
 
 All published ports listen only on this computer (`127.0.0.1`). Each service
-starts after its own database and Kafka are healthy. The page starts after
-order-service is healthy.
+starts after its own database and Kafka are healthy. The shop page starts after
+order-service is healthy, and the admin page after the order database, the inventory
+database and Kafka.
 
-`--wait` returns when the databases, Kafka, order-service and storefront are
+`--wait` returns when the databases, Kafka, order-service, storefront and admin are
 healthy and the other two containers are **running**. inventory-service and payment-service have
 no HTTP surface to probe, so `--wait` does **not** prove that they are ready.
 Look at their logs for `Started InventoryServiceApplication` and
@@ -191,6 +200,40 @@ project. Change one and reload the page to see it. After a change to
 The page uses the order API below, through `/api/` on its own address. The API cannot
 cancel an order. So if adding a product fails halfway, the unfinished order keeps its
 reserved stock.
+
+### The admin page
+
+The admin page is on `http://localhost:3001`, or on your `ADMIN_PORT` if you set one.
+It has no login. What a real shop must add is in the
+[README](../README.md#open-the-admin-page).
+
+- **Orders** has every order that was submitted or cancelled, newest first, 50 at a
+  time. Click an order id to see its items.
+- **Not submitted** has orders that are still being put together, or were left behind.
+- **Stock** has what is available and what is reserved. Reserved includes sold items,
+  because the project has no shipping step that takes them out.
+- **Dead letters** has the same messages as `scripts/dead_letters.py list`. Run the
+  command under a message to send it back. It uses uv on your computer, not Docker.
+
+The page loads its data once. Press Refresh to load it again. If a database or Kafka
+does not answer, only the pages that need it say so.
+
+The files are inside the image. After a change in `admin/` or in
+`scripts/dead_letters.py`, build it again:
+
+```bash
+docker compose up -d --build --wait admin
+```
+
+`admin/requirements.txt` has exact versions and the hash of every file, so the image
+always gets the same packages. To change a version, write the new numbers here and
+run it from the repository root:
+
+```bash
+printf '%s\n' flask==3.1.3 gunicorn==27.0.1 confluent-kafka==2.16.2 'psycopg[binary]==3.3.11' \
+  | uv pip compile - --generate-hashes --no-annotate --no-header \
+    --python-version 3.13 --python-platform linux -o admin/requirements.txt
+```
 
 ### The order API
 
@@ -294,8 +337,8 @@ inventory-service has **no HTTP endpoint and no actuator** — it is a Kafka
 consumer/publisher process. Verify it by watching its log (`Processed inventory
 reservation for order …`) or by querying its database.
 
-The shop page is not part of this setup, because it needs the order-service
-container. Use the API on port `8080`.
+The shop page and the admin page are not part of this setup. They are in
+`compose.override.yaml`, together with the order-service container. Use the API on port `8080`.
 
 To go back, stop both services with Ctrl+C and run `docker compose up -d --wait`.
 
@@ -537,6 +580,29 @@ STOREFRONT_URL=http://127.0.0.1:3000 uv run --no-sync pytest storefront/tests \
   -m "not running_shop and not empty_shop"
 ```
 
+## Check the admin page
+
+```bash
+bash scripts/verify-admin.sh
+```
+
+It starts a fresh copy like the scripts above, with its own names and ports, and needs
+Docker, uv and Google Chrome. It takes between 8 and 25 minutes. Close other heavy
+programs first, because on a very busy computer a test can run out of time. It proves
+that:
+
+- the empty shop has a clear text on every page
+- orders, items, stock and dead letters are the same as in the databases and in
+  `scripts/dead_letters.py list`
+- with a database or Kafka stopped or frozen, only its own part is missing, and it
+  comes back without a restart
+- the page cannot write, and using all of it changes nothing
+- other host names are refused, and the ports of the shop page and the order API show
+  nothing of it
+
+The proof is in `target/verify-admin/report.md`. The `admin` job on GitHub runs the
+same script. `scripts/check.sh` does not run these tests.
+
 ## Check the quick start
 
 ```bash
@@ -626,7 +692,7 @@ Run a single class or method with the Surefire filter:
   `docker pull postgres:17-alpine && docker pull apache/kafka:4.0.0`
   (plus `docker pull eclipse-temurin:21-jre` for the e2e suite).
 - *Port conflicts* — Testcontainers uses random host ports and does not clash
-  with the Compose stack; conflicts on `3000`/`5433`/`5434`/`5435`/`8080`/`29092` come
+  with the Compose stack; conflicts on `3000`/`3001`/`5433`/`5434`/`5435`/`8080`/`29092` come
   from another Compose stack, a service on the host, or a local PostgreSQL/Kafka
   install.
 
@@ -649,6 +715,9 @@ targeting `main`:
 - An independent `storefront` job that runs `scripts/verify-storefront.sh`
   ([what it proves](#check-the-shop-page)) with the Chrome that the runner has. If it
   fails, the job prints the proof and the logs too.
+- An independent `admin` job that runs `scripts/verify-admin.sh`
+  ([what it proves](#check-the-admin-page)), also with the Chrome of the runner and with
+  the same output if it fails.
 - In the matrix and `e2e` jobs, `actions/setup-java@v4` with the Temurin
   distribution, `java-version: '21'`, and a per-job Maven cache: each matrix leg
   keys on its own service's `pom.xml`, and the `e2e` job keys on the `pom.xml` files of everything it
@@ -661,7 +730,7 @@ targeting `main`:
   instead of a Testcontainers startup error buried in a test log.
 - `./mvnw -B --no-transfer-progress test` in the module directory — the same
   command you run locally.
-- 30-minute timeout per job, 45 minutes for `start` and `storefront`, and read-only `contents`
+- 30-minute timeout per job, 45 minutes for `start` and `storefront`, 90 minutes for `admin`, and read-only `contents`
   permission.
 
 `.github/workflows/quick-start.yml` runs at the same times. Its one job,
@@ -671,7 +740,7 @@ timeout and shows the times also when it fails.
 
 No further Docker setup is needed: `ubuntu-latest` runners ship with a running
 Docker daemon, which is all Testcontainers requires to start the PostgreSQL and
-Kafka containers. Only the `start`, `storefront` and `quick-start` jobs use the Compose files. No job needs a
+Kafka containers. Only the `start`, `storefront`, `admin` and `quick-start` jobs use the Compose files. No job needs a
 `.env` file.
 
 CI runs the same commands you run locally, so a green `./mvnw test` in each

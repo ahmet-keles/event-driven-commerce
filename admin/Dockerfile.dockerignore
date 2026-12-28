@@ -1,0 +1,5 @@
+*
+!admin/app.py
+!admin/public
+!admin/requirements.txt
+!scripts/dead_letters.py

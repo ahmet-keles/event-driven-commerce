@@ -18,6 +18,8 @@ with transactional outboxes, idempotent consumers, and compensating actions.
 
 - **storefront** — a small web page to choose products, order them and watch the
   order. nginx serves it and passes `/api/` to order-service.
+- **admin** — a private, read-only web page with the orders, the stock and the
+  dead letters. It changes nothing.
 - **order-service** — the only HTTP API (`/api/products`, `/api/orders`):
   clients read the product catalog, assemble an order item by item, then
   explicitly **submit** it. Prices always come from the catalog, never from the
@@ -106,7 +108,7 @@ For more than that:
 
 - [uv](https://docs.astral.sh/uv/) runs the Python and browser tests, and the
   Python scripts outside Docker
-- Google Chrome runs the browser tests of the page
+- Google Chrome runs the browser tests of the two pages
 - Java 21 runs the services on the host and the Java tests
 
 ### Start the shop
@@ -115,8 +117,8 @@ For more than that:
 docker compose up -d --wait
 ```
 
-This starts the shop page, all three services, Kafka and the three databases. No
-`.env` file is needed. The first run builds the images, so it takes longer.
+This starts the shop page, the admin page, all three services, Kafka and the three
+databases. No `.env` file is needed. The first run builds the images, so it takes longer.
 
 The shop page is on `http://localhost:3000`. It is empty until you
 [load the products](#load-the-products). The order API is on
@@ -126,7 +128,7 @@ The shop page is on `http://localhost:3000`. It is empty until you
 curl http://localhost:8080/actuator/health   # says "status":"UP"
 ```
 
-`--wait` proves that the databases, Kafka, order-service and the page are healthy.
+`--wait` proves that the databases, Kafka, order-service and the two pages are healthy.
 inventory-service and payment-service have no health check, so look at their
 logs:
 
@@ -135,7 +137,7 @@ docker compose logs inventory-service payment-service
 ```
 
 All published ports listen only on this computer (`127.0.0.1`): `3000` for the
-page, `8080` for the order API, `5433`, `5434` and `5435` for the databases, and `29092` for Kafka. To
+shop page, `3001` for the admin page, `8080` for the order API, `5433`, `5434` and `5435` for the databases, and `29092` for Kafka. To
 change a port, a name or a password, see
 [Environment variables](docs/DEVELOPMENT.md#1-environment-variables-optional).
 
@@ -158,6 +160,28 @@ The first run builds a small image, so it takes longer.
 The file needs the columns `code,name,price,currency,stock`. The rules, and what
 a second run changes, are in
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#load-the-product-catalog).
+
+### Open the admin page
+
+Open `http://localhost:3001`. It shows the orders with their items, the stock of
+every product, and the messages that a service gave up on (dead letters). It only
+reads. It shows the command that sends a dead letter back, but does not run it.
+
+**The admin page has no login.** It is private only because its port listens on
+`127.0.0.1`, so other computers cannot reach it. Everyone who uses this computer can
+open it. Do not publish the port to a network as it is.
+
+A real shop must add these first:
+
+- a login for each person, and a record of who looked at what
+- HTTPS
+- database users that can only read. The page asks the databases for read-only
+  connections, but it uses the same users as the services, and those may write
+- a Kafka user that can only read, and encrypted connections to Kafka and the
+  databases
+- its own strong passwords instead of the default ones
+- its own host name in the list of allowed names, which now has only `localhost` and
+  `127.0.0.1`
 
 ### Walk the saga
 
@@ -212,15 +236,17 @@ PostgreSQL instances — see
 [integration-tests/README.md](integration-tests/README.md).
 
 All four suites run in CI (`.github/workflows/ci.yml`) on Java 21, on every
-push to `main` and every pull request into `main`. So do two scripts:
+push to `main` and every pull request into `main`. So do three scripts:
 
 - `scripts/verify-start.sh` proves that a fresh copy starts with one command and
   can sell a product from the catalog.
 - `scripts/verify-storefront.sh` orders from the page in a real browser.
+- `scripts/verify-admin.sh` compares the admin page with the databases and Kafka in a
+  real browser.
 
 ## Project Status
 
 v1.0 — the order → inventory → payment saga is complete and tested end to
-end. One Docker Compose command starts the shop page, all three services, Kafka,
+end. One Docker Compose command starts the shop page, the admin page, all three services, Kafka,
 and the three PostgreSQL databases on your computer. Natural next steps: a notification
 service, metrics/tracing beyond Actuator health, and cloud deployment.
