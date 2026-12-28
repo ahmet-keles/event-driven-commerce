@@ -1,0 +1,31 @@
+name: Quick start
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  quick-start:
+    name: quick-start
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Follow the guide on a clean machine
+        run: bash scripts/verify-quick-start.sh
+
+      - name: Show seconds per step
+        if: always()
+        run: cat target/verify-quick-start/report.md
+
+      - name: Show logs
+        if: failure()
+        run: tail -n +1 target/verify-quick-start/*.log
