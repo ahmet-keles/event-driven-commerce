@@ -31,25 +31,28 @@ second copy in another folder cannot start.
 
 ## How long it takes
 
-Measured on 2026-12-27, in seconds:
+Measured on 2026-12-28, in seconds, on a GitHub machine with 4 CPUs and 15.6 GB of
+memory for Docker:
 
 | Step | First time | Again, with new data |
 |---|---|---|
-| Get the project | 1 | - |
-| Start the shop | 146 | 25 |
-| Load the products | 18 | 1 |
-| Place an order and wait until it is paid | 6 | 4 |
-| **Total** | **171** | **30** |
+| Get the project | 0 | - |
+| Start the shop | 96 | 44 |
+| Load the products | 6 | 1 |
+| Place an order and wait until it is paid | 3 | 5 |
+| **Total** | **105** | **50** |
 
 "First time" is an empty Docker: no images and no build cache. "Again" is after
-the data was deleted and the images were kept. This was one run on an M-series Mac
-with 8 CPUs and 7.7 GB of memory for Docker. Installing Docker is not included. It
-was measured before the shop page was added, so its nginx image is not included.
+the data was deleted and the images were kept. This was one run. Installing Docker
+is not included.
 
-Your first run depends on your internet connection, because it downloads base
-images and Java libraries. The slowest parts were the Maven builds of the three
-services (32, 39 and 48 seconds, one after another) and the download of the Java
-base images (28 seconds).
+Your computer can be much slower. On a busy M-series laptop with 7.7 GB of memory
+for Docker, two first runs took 513 and 552 seconds. The first run also depends on
+your internet connection, because it downloads base images and Java libraries.
+
+The slowest parts on GitHub were the builds of the three services (34, 27 and 17
+seconds, which includes waiting for each other). The largest downloads took 7 seconds
+each. The `quick-start` job measures the times again on every change.
 
 ## 1. Get the project
 
@@ -139,7 +142,7 @@ curl -s "http://localhost:8080/api/orders/$ORDER_ID"
 
 The services work in the background, so the order is not paid at once. Run the
 command again until `status` is `CONFIRMED` and `paymentStatus` is `COMPLETED`. It
-took about 5 seconds when we measured it. The response, shortened and with line
+took 2 to 5 seconds when we measured it. The response, shortened and with line
 breaks added:
 
 ```text
