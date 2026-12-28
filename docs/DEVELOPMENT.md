@@ -42,6 +42,7 @@ compose.yaml                    postgres, inventory-postgres, payment-postgres, 
 compose.override.yaml           adds order-service, inventory-service, storefront and the load-products command
 .env.example                    the Compose defaults, to copy and change
 .github/workflows/ci.yml        CI: service suites, e2e, Python checks, one-command start, shop page
+.github/workflows/quick-start.yml   CI: the quick start on an empty machine
 data/catalog.csv                the included products (your own file goes in data/ too)
 docs/                           this documentation
 integration-tests/              cross-service e2e suite
@@ -49,6 +50,7 @@ scripts/seed_catalog.py         loads products and stock from a CSV file
 scripts/Dockerfile              the image that load-products runs that script in
 scripts/verify-start.sh         proves that a fresh copy starts with one command
 scripts/verify-storefront.sh    orders from the shop page in a real browser
+scripts/verify-quick-start.sh   runs the commands of the quick start on an empty machine
 storefront/public/              the shop page: HTML, CSS and JavaScript, no build step
 storefront/nginx.conf           serves the page and passes /api/ to order-service
 storefront/tests/               browser tests of the page
@@ -91,6 +93,7 @@ terminal for them, as shown in the steps below.
 | `PAYMENT_POSTGRES_PORT` | payment database, published port | `5435` | `5435` |
 | `ORDER_SERVICE_PORT` | order API, published port | `8080` | not used, the service listens on `8080` |
 | `STOREFRONT_PORT` | shop page, published port | `3000` | not used |
+| `KAFKA_PORT` | Kafka, published port | `29092` | not used, set the port in `KAFKA_BOOTSTRAP_SERVERS` |
 | `KAFKA_BOOTSTRAP_SERVERS` | Kafka address | not used | `localhost:29092` |
 
 "On the host" means a service started with `./mvnw`, or a Python script. Each
@@ -129,8 +132,8 @@ containers below run on the `commerce-net` bridge network, all with
 | `postgres` | `commerce-postgres` | `${POSTGRES_PORT:-5433}` → 5432 | `pg_isready` over TCP, 15 s start period |
 | `inventory-postgres` | `commerce-inventory-postgres` | `${INVENTORY_POSTGRES_PORT:-5434}` → 5432 | `pg_isready` over TCP, 15 s start period |
 | `payment-postgres` | `commerce-payment-postgres` | `${PAYMENT_POSTGRES_PORT:-5435}` → 5432 | `pg_isready` over TCP, 15 s start period |
-| `kafka` | `commerce-kafka` | `29092` (EXTERNAL listener) | `kafka-broker-api-versions.sh`, 30 s start period |
-| `order-service` | `commerce-order-service` | `${ORDER_SERVICE_PORT:-8080}` → 8080 | `/actuator/health`, 40 s start period |
+| `kafka` | `commerce-kafka` | `${KAFKA_PORT:-29092}` → 29092 (EXTERNAL listener) | `kafka-broker-api-versions.sh`, 30 s start period |
+| `order-service` | `commerce-order-service` | `${ORDER_SERVICE_PORT:-8080}` → 8080 | `/actuator/health`, 300 s start period |
 | `storefront` | `commerce-storefront` | `${STOREFRONT_PORT:-3000}` → 80 | the page itself |
 | `inventory-service` | `commerce-inventory-service` | — (no HTTP surface) | none |
 | `payment-service` | `commerce-payment-service` | — (no HTTP surface) | none |
@@ -534,6 +537,31 @@ STOREFRONT_URL=http://127.0.0.1:3000 uv run --no-sync pytest storefront/tests \
   -m "not running_shop and not empty_shop"
 ```
 
+## Check the quick start
+
+```bash
+bash scripts/verify-quick-start.sh
+```
+
+It starts an empty Docker inside one container, clones the project there and runs
+the commands of [the quick start](QUICK_START.md) unchanged. It checks the result of
+every step and measures the time, with nothing downloaded before and again with the
+images kept. It fails if the way from the clone to a paid order takes more than 10
+minutes. It needs Docker, Git and `python3`, and the container runs with
+`--privileged`. The script removes the container at the end.
+
+The run needs a lot of CPU, so it first waits until no other container and no Maven
+runs. `--now` skips that. `QUICK_START_IGNORE` is a pattern for containers that it
+should not wait for.
+
+The commands come from the guide, so a changed guide is a changed test. Each `bash`
+block there needs a line `<!-- step: NAME -->` above it. A new published port must
+also be changed in the guide's `change-ports` step.
+
+To check only the form of the guide, without Docker, add `--check-guide`. The times
+and logs are in `target/verify-quick-start/`. The `quick-start` job on GitHub runs the
+same script and shows the times, also when it fails.
+
 ## Running the test suites
 
 The suites are independent; run each from its own service directory. **Docker
@@ -636,9 +664,14 @@ targeting `main`:
 - 30-minute timeout per job, 45 minutes for `start` and `storefront`, and read-only `contents`
   permission.
 
+`.github/workflows/quick-start.yml` runs at the same times. Its one job,
+`quick-start`, runs `scripts/verify-quick-start.sh` ([what it proves](#check-the-quick-start)).
+It does not pull images first, so its times include every download. It has a 45-minute
+timeout and shows the times also when it fails.
+
 No further Docker setup is needed: `ubuntu-latest` runners ship with a running
 Docker daemon, which is all Testcontainers requires to start the PostgreSQL and
-Kafka containers. Only the `start` and `storefront` jobs use the Compose files. No job needs a
+Kafka containers. Only the `start`, `storefront` and `quick-start` jobs use the Compose files. No job needs a
 `.env` file.
 
 CI runs the same commands you run locally, so a green `./mvnw test` in each

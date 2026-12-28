@@ -7,6 +7,7 @@ with transactional outboxes, idempotent consumers, and compensating actions.
 
 ## Documentation
 
+- [docs/QUICK_START.md](docs/QUICK_START.md) — from `git clone` to a paid order with only Docker, Git and curl, then changing ports and removing everything
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — services, responsibilities, databases, the order lifecycle, and the reservation/payment/compensation flows
 - [docs/EVENT_FLOW.md](docs/EVENT_FLOW.md) — Kafka topics, the message envelope, every event contract, outbox mechanics, idempotency, retries/DLT, and retention
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) — requirements, environment setup, running the services, and running all test suites
