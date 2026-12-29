@@ -8,13 +8,16 @@ The platform is a set of independently deployable Spring Boot services that
 communicate asynchronously over Apache Kafka. There are **three** services,
 each owning its own PostgreSQL database. Services never call each other
 synchronously and never share a database; the only integration point is Kafka.
-A small web page, **storefront**, uses the order API like any other client.
+A small web page, **storefront**, uses the order API like any other client. A second
+page, **admin**, is for the person who runs the shop. It is the one exception to the
+database rule: it reads two databases directly, and it can only read.
 
 ```mermaid
 flowchart LR
     browser([browser])
     client([HTTP client])
     storefront["storefront (:3000)<br/>nginx: shop page"]
+    admin["admin (:3001)<br/>read-only page"]
 
     subgraph order["order-service (:8080)"]
         orderapi["REST API<br/>/api/products<br/>/api/orders"]
@@ -38,6 +41,12 @@ flowchart LR
     browser --> storefront
     storefront -- "/api/" --> orderapi
     client --> orderapi
+    browser --> admin
+    admin -. "reads" .-> orderdb
+    admin -. "reads" .-> invdb
+    admin -. "reads topics and .DLT topics" .-> ordertopic
+    admin -. "reads" .-> inventorytopic
+    admin -. "reads" .-> paymenttopic
     orderapi --- orderdb
     orderdb -- "outbox publisher" --> ordertopic
     ordertopic --> invlogic
@@ -61,16 +70,17 @@ mechanics.
 | Component | Image / module | Local endpoint | Notes |
 |---|---|---|---|
 | storefront | `nginx:1.30-alpine` | `http://localhost:${STOREFRONT_PORT:-3000}` | Compose service `storefront`; serves the page in `storefront/public` and passes `/api/` to order-service unchanged; healthcheck on the page |
+| admin | `admin` | `http://localhost:${ADMIN_PORT:-3001}` | Compose service `admin`; Flask run by gunicorn; reads the order and inventory databases and Kafka; no login, only on `127.0.0.1`; healthcheck on `/health` |
 | order-service | `services/order-service` | `http://localhost:8080` | Spring MVC REST API + Actuator (`health`, `info`); runs as a Compose container built from its `Dockerfile` |
 | inventory-service | `services/inventory-service` | none | No web dependency; Kafka consumer/publisher process; runs as a Compose container built from its `Dockerfile` |
 | payment-service | `services/payment-service` | none | No web dependency; runs as a Compose container built from its `Dockerfile` |
 | PostgreSQL (orders) | `postgres:17-alpine` | `localhost:${POSTGRES_PORT:-5433}` | Compose service `postgres`; credentials have local defaults that `.env` can replace; `pg_isready` healthcheck |
 | PostgreSQL (inventory) | `postgres:17-alpine` | `localhost:${INVENTORY_POSTGRES_PORT:-5434}` | Compose service `inventory-postgres`; `pg_isready` healthcheck |
 | PostgreSQL (payment) | `postgres:17-alpine` | `localhost:${PAYMENT_POSTGRES_PORT:-5435}` | Compose service `payment-postgres`; `pg_isready` healthcheck |
-| Kafka | `apache/kafka:4.0.0` | `localhost:29092` | Compose service `kafka`, single-node KRaft (broker + controller), 3 default partitions, broker-API healthcheck |
+| Kafka | `apache/kafka:4.0.0` | `localhost:${KAFKA_PORT:-29092}` | Compose service `kafka`, single-node KRaft (broker + controller), 3 default partitions, broker-API healthcheck |
 
 All Compose services join one bridge network and use
-`restart: unless-stopped`. The databases, Kafka, order-service and storefront
+`restart: unless-stopped`. The databases, Kafka, order-service, storefront and admin
 declare healthchecks; inventory-service and payment-service deliberately do not (they
 expose nothing to probe), so `docker compose up -d --wait` returns once those
 healthchecks pass and the other two containers are running — the readiness of
@@ -96,6 +106,29 @@ Source: `storefront/public` (HTML, CSS and JavaScript, no build step) and
 3. **Show the status.** The order id is in the page address. The page asks for the
    order every 500 ms, for up to 30 seconds, until it is paid or cancelled.
 4. **No login.** Each order gets a new random customer id.
+
+## admin responsibilities
+
+Source: `admin/app.py`, `admin/public` (HTML, CSS and JavaScript, no build step) and
+`scripts/dead_letters.py`, whose reading code it uses unchanged.
+
+1. **Show, never change.** Every method except GET and HEAD gets `405`. Its database
+   connections have `default_transaction_read_only=on`. Its Kafka reader saves no
+   position and joins no group. Sending a dead letter back stays a command.
+2. **Stay private.** It has its own port on `127.0.0.1` and no login. It is not behind
+   the storefront, because everything under `/api/` there is public. A request with
+   another host name than `localhost` or `127.0.0.1` gets `400`, so another website
+   cannot read it through the browser (DNS rebinding).
+3. **Keep unfinished orders apart.** Pending orders that were never submitted have
+   their own list, like the Draft tab of WooCommerce and the abandoned checkouts of
+   Shopify. Status and payment status are two columns, as in Medusa. Available and
+   reserved are two numbers, as in Shopify and Medusa.
+4. **Survive a broken part.** Each source has its own time limit, also when it is
+   frozen: connected, but silent. Then only that part answers `503`, and the page names
+   it. `/health` says only that the program runs.
+
+It knows the names of the tables in both databases, as `load-products` does. So a
+change to those tables can break it. `scripts/verify-admin.sh` finds that.
 
 ## order-service responsibilities
 
@@ -311,6 +344,8 @@ The rules, as coded in the aggregate:
   three boot jars as containers against real Kafka and three PostgreSQL
   instances.
 - **Browser tests** of the shop page: 57 with a faked API and 5 against the running
+  shop.
+- **Tests of the admin page**: 138, in a real browser and over HTTP, against the running
   shop.
 - **GitHub Actions CI** running all of these tests for every push to
   `main` and every pull request — see

@@ -24,7 +24,7 @@ markers = [
 ]
 
 [tool.ruff]
-include = ["tests/**/*.py", "scripts/**/*.py", "storefront/tests/**/*.py"]
+include = ["tests/**/*.py", "scripts/**/*.py", "storefront/tests/**/*.py", "admin/**/*.py"]
 line-length = 100
 
 [tool.ruff.lint]

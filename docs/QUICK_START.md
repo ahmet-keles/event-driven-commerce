@@ -23,7 +23,7 @@ build cache. The memory used while building was not measured.
 You do not need Java, Maven or Python. The commands are for a macOS or Linux
 terminal. Windows is not tested.
 
-These ports must be free: `3000`, `8080`, `5433`, `5434`, `5435` and `29092`. If one is
+These ports must be free: `3000`, `3001`, `8080`, `5433`, `5434`, `5435` and `29092`. If one is
 taken, [change the ports](#change-the-ports) before you start.
 
 Run only one copy of the shop at a time. The container names are fixed, so a
@@ -71,10 +71,11 @@ Run all other commands in this folder and in the same terminal.
 docker compose up -d --wait
 ```
 
-The first run builds the images. When the command ends without an error, 8
-containers are running: the shop page, three services, three databases and Kafka.
+The first run builds the images. When the command ends without an error, 9
+containers are running: the shop page, the admin page, three services, three
+databases and Kafka.
 
-It also proves that the databases, Kafka, the order API and the page are healthy.
+It also proves that the databases, Kafka, the order API and both pages are healthy.
 inventory-service and payment-service have no health check, so for them it only
 proves that the container is running. A paid order in step 5 proves that they work.
 
@@ -186,7 +187,24 @@ If the page says that the shop has no products yet, do
 [step 3](#3-load-the-products) and reload the page. To change how the page looks, see
 [The page](DEVELOPMENT.md#the-page).
 
-<!-- Placeholder: add an "Admin page" section here when that page exists. -->
+### Admin page
+
+Open `http://localhost:3001` in a browser. This page is for the person who runs the
+shop. It shows:
+
+- the orders, newest first, with the items of each order
+- the orders that were started but never submitted
+- how much of each product is available and reserved
+- the [failed messages](#look-for-failed-messages) that wait for you
+
+It only reads and changes nothing. It shows new data when you choose "Refresh".
+
+**The admin page has no login.** It is private only because other computers cannot
+reach it. Everyone who uses this computer can open it.
+
+Under each failed message is a command that sends it back. That command needs
+[uv](https://docs.astral.sh/uv/) on your computer. Without uv, use the command in
+[Look for failed messages](#look-for-failed-messages).
 
 ## Look for failed messages
 
@@ -246,6 +264,7 @@ Every port on your computer has a variable:
 | Variable | Default | Used for |
 |---|---|---|
 | `STOREFRONT_PORT` | `3000` | Shop page |
+| `ADMIN_PORT` | `3001` | Admin page |
 | `ORDER_SERVICE_PORT` | `8080` | Order API |
 | `POSTGRES_PORT` | `5433` | Order database |
 | `INVENTORY_POSTGRES_PORT` | `5434` | Inventory database |
@@ -253,7 +272,7 @@ Every port on your computer has a variable:
 | `KAFKA_PORT` | `29092` | Kafka |
 
 Docker Compose reads them from a file named `.env` in the project folder. You need
-only the ones you want to change. This example changes all six and starts the shop.
+only the ones you want to change. This example changes all seven and starts the shop.
 
 **It overwrites your `.env` file if you already have one.**
 
@@ -261,6 +280,7 @@ only the ones you want to change. This example changes all six and starts the sh
 ```bash
 printf '%s\n' \
   STOREFRONT_PORT=13000 \
+  ADMIN_PORT=13001 \
   ORDER_SERVICE_PORT=18080 \
   POSTGRES_PORT=15433 \
   INVENTORY_POSTGRES_PORT=15434 \
@@ -269,7 +289,8 @@ printf '%s\n' \
 docker compose up -d --wait
 ```
 
-- The shop page is now on `http://localhost:13000`.
+- The shop page is now on `http://localhost:13000`, and the admin page on
+  `http://localhost:13001`.
 - The `curl` commands in this guide need the new port, here
   `http://localhost:18080`.
 - The services in Docker still find each other. The command for failed messages
@@ -314,9 +335,11 @@ These things remain:
 
 This project does not include:
 
-- **Login and access control.** Anyone who can reach the page or the order API can create,
-  change and submit orders, and read every order whose ID they know. On your
-  computer the ports accept only local connections.
+- **Login and access control.** Anyone who can reach the shop page or the order API can create,
+  change and submit orders, and read every order whose ID they know. Anyone who can
+  reach the admin page can read all orders, the stock and the failed messages. On your
+  computer the ports accept only local connections. The README lists what
+  [the admin page needs](../README.md#open-the-admin-page) before others may reach it.
 - **Real payments.** The payment gateway is simulated and decides only by the
   total.
 - **Taxes.** The total is price times quantity.
