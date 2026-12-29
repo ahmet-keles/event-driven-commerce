@@ -4,8 +4,9 @@ This guide takes you from an empty folder to a paid order in a shop that runs on
 your computer. It also shows how to look for failed messages, change ports, stop
 the shop and delete it again.
 
-**For your own computer only, not for production.** The shop has no login, its
-passwords are public and its payments are simulated. See
+**For your own computer only, not for production.** Customers can have an account, but
+nobody checks that an email address is theirs. The database passwords are public and
+the payments are simulated. See
 [Before you run a real shop](#before-you-run-a-real-shop).
 
 ## What you need
@@ -180,6 +181,15 @@ Open `http://localhost:3000` in a browser. You can do the same there without cur
 2. Choose "Submit order".
 3. Watch the status until it says "Paid".
 
+You do not need an account to order. With one, you can find your orders again:
+
+1. Choose "Sign up". Enter an email address and a password of at least 15 characters.
+2. Log in with them. Signing up does not log you in.
+3. Orders you place now belong to your account. "Your orders" lists them.
+
+An order you started before you logged in stays a guest order. **If you forget your
+password, you cannot get back into the account.** There is no way to reset it yet.
+
 An order of 1000.00 or more ends as "Cancelled: payment declined". A product without
 stock, such as the camping lantern, ends as "Cancelled: out of stock".
 
@@ -335,8 +345,15 @@ These things remain:
 
 This project does not include:
 
-- **Login and access control.** Anyone who can reach the shop page or the order API can create,
-  change and submit orders, and read every order whose ID they know. Anyone who can
+- **Email checks.** The shop sends no email. Anyone can sign up with an address that is
+  not theirs, and a forgotten password means a lost account. Do not make the shop public
+  before this is added.
+- **Protection for guest orders.** Only its own customer can open an order placed with an
+  account. Anyone who knows the ID of a guest order can read it, and can change it until
+  it is submitted.
+- **A limit on calls.** After 10 wrong passwords an email address must wait 15 minutes.
+  There is no limit for one computer that tries many addresses.
+- **A login for the admin page.** Anyone who can
   reach the admin page can read all orders, the stock and the failed messages. On your
   computer the ports accept only local connections. The README lists what
   [the admin page needs](../README.md#open-the-admin-page) before others may reach it.
@@ -347,7 +364,9 @@ This project does not include:
 
 You must also change this setup:
 
-- **Passwords.** The defaults are in this public repository.
+- **Passwords.** The defaults of the databases are in this public repository.
+- **HTTPS.** On your computer the login cookie also works without HTTPS. A real shop needs
+  HTTPS and the [two settings for it](DEVELOPMENT.md#settings-for-a-shop-behind-https).
 - **Kafka.** It runs as one node with one copy of each message, and without a
   password or encryption. If its disk is lost, the messages are lost.
 

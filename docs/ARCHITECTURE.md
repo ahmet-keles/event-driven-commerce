@@ -20,8 +20,8 @@ flowchart LR
     admin["admin (:3001)<br/>read-only page"]
 
     subgraph order["order-service (:8080)"]
-        orderapi["REST API<br/>/api/products<br/>/api/orders"]
-        orderdb[("PostgreSQL<br/>commerce :5433<br/>products,<br/>orders, order_items,<br/>processed_events,<br/>outbox_events")]
+        orderapi["REST API<br/>/api/products<br/>/api/orders<br/>/api/accounts<br/>/api/session"]
+        orderdb[("PostgreSQL<br/>commerce :5433<br/>products,<br/>orders, order_items,<br/>accounts, sessions,<br/>processed_events,<br/>outbox_events")]
     end
 
     subgraph inventory["inventory-service (no HTTP API)"]
@@ -69,7 +69,7 @@ mechanics.
 
 | Component | Image / module | Local endpoint | Notes |
 |---|---|---|---|
-| storefront | `nginx:1.30-alpine` | `http://localhost:${STOREFRONT_PORT:-3000}` | Compose service `storefront`; serves the page in `storefront/public` and passes `/api/` to order-service unchanged; healthcheck on the page |
+| storefront | `nginx:1.30-alpine` | `http://localhost:${STOREFRONT_PORT:-3000}` | Compose service `storefront`; serves the page in `storefront/public` and passes `/api/` to order-service unchanged, with the host name and port that the browser used; healthcheck on the page |
 | admin | `admin` | `http://localhost:${ADMIN_PORT:-3001}` | Compose service `admin`; Flask run by gunicorn; reads the order and inventory databases and Kafka; no login, only on `127.0.0.1`; healthcheck on `/health` |
 | order-service | `services/order-service` | `http://localhost:8080` | Spring MVC REST API + Actuator (`health`, `info`); runs as a Compose container built from its `Dockerfile` |
 | inventory-service | `services/inventory-service` | none | No web dependency; Kafka consumer/publisher process; runs as a Compose container built from its `Dockerfile` |
@@ -105,7 +105,10 @@ Source: `storefront/public` (HTML, CSS and JavaScript, no build step) and
    same order again.
 3. **Show the status.** The order id is in the page address. The page asks for the
    order every 500 ms, for up to 30 seconds, until it is paid or cancelled.
-4. **No login.** Each order gets a new random customer id.
+4. **The login is optional.** A guest order gets a new random customer id. For a
+   logged-in customer order-service ignores that id and uses the account. The login is
+   in a cookie that the page's code cannot read, so the page asks `/api/session` who is
+   logged in.
 
 ## admin responsibilities
 
@@ -147,22 +150,33 @@ Source: `services/order-service/src/main/java/com/ahmetkeles/orderservice`
    | Method | Path | Behavior |
    |---|---|---|
    | `GET` | `/api/products` | Returns `id`, `name`, `price` and `currency` of every product, sorted by name; an empty list when there are none |
-   | `POST` | `/api/orders` | Creates a `PENDING` order from `{customerId, currency}`, returns `201` |
+   | `POST` | `/api/orders` | Creates a `PENDING` order from `{customerId, currency}`, returns `201`; with a login the order belongs to the account and the sent `customerId` is ignored |
+   | `GET` | `/api/orders` | Returns the submitted orders of the logged-in customer, newest first; no paging |
    | `GET` | `/api/orders/{orderId}` | Returns the order with its items, submission flag, status, and `paymentStatus`; the other order answers have the same fields |
    | `POST` | `/api/orders/{orderId}/items` | Adds `{productId, quantity}` at the catalog price; `quantity` must be a whole number above 0, so `1.0` is stored as 1 and `1.5` is refused; a `unitPrice` in the request is ignored; allowed only while the order is `PENDING` **and not yet submitted** |
    | `POST` | `/api/orders/{orderId}/submit` | Finalizes assembly; requires at least one item; duplicate submits are no-ops |
+   | `POST` | `/api/accounts` | Creates an account from `{email, password}`, returns `201` with the email; does not log in |
+   | `POST` | `/api/session` | Logs in with `{email, password}`, returns the email and sets the cookie |
+   | `GET` | `/api/session` | Returns the email of the logged-in customer, or `null` |
+   | `DELETE` | `/api/session` | Logs out on this device, returns `204` |
 
    `RestExceptionHandler` maps these to `ApiError {status, error, message}`:
 
    | HTTP | `error` | When |
    |---|---|---|
-   | `404` | `not_found` | Unknown order id |
+   | `404` | `not_found` | Unknown order id, or an order of another customer |
+   | `401` | `login_failed` | Wrong password or unknown email, always the same answer |
+   | `401` | `not_logged_in` | The order list without a login |
+   | `403` | `other_website` | A call that changes something and does not come from the shop's own page |
+   | `409` | `email_taken` | Sign-up with an email that has an account |
+   | `429` | `too_many_attempts` | A login after 10 wrong passwords for that email; it must wait 15 minutes |
+   | `503` | `too_busy` | 50 sign-ups and logins are already running or waiting |
    | `404` | `product_not_found` | `addItem` with a product that is not in the catalog |
    | `409` | `currency_mismatch` | `addItem` with a product in another currency than the order |
    | `409` | `order_not_modifiable` | `addItem` on a submitted or terminal order; `submit` on a cancelled order |
    | `409` | `order_empty` | `submit` on an order with no items |
    | `409` | `concurrent_modification` | An optimistic-lock race lost to a concurrent write; the client retries |
-   | `400` | `validation_error` / `invalid_argument` | Bean-validation (such as a quantity of `0` or `1.5`), path-type, or argument failures. A body that cannot be read, such as a quantity of `"abc"` or none at all, also gets `400`, but with the Spring error body instead of `ApiError` |
+   | `400` | `validation_error` / `invalid_argument` | Bean-validation (such as a quantity of `0` or `1.5`), path-type, or argument failures. A body that cannot be read, such as a quantity of `"abc"` or none at all, also gets `400`, but with the Spring error body instead of `ApiError`. For sign-up and login it is an `ApiError`, because the Spring way writes a piece of the body, maybe the password, to the log |
 
 3. **Write outbox events in the same transaction as the state change.**
    `ORDER_CREATED` with the order, `ORDER_ITEM_ADDED` with each item,
@@ -185,16 +199,41 @@ Source: `services/order-service/src/main/java/com/ahmetkeles/orderservice`
    catalog, because it belongs to inventory-service. `scripts/seed_catalog.py`
    fills the table from a CSV file (see
    [DEVELOPMENT.md](DEVELOPMENT.md#load-the-product-catalog)).
-7. **Expose health.** `management.endpoints.web.exposure.include=health,info`.
+7. **Own the accounts and the login** (`account/`, with the web part in `api/`).
+   - **Who may see an order.** `OrderService` checks the owner in the one place that
+     finds an order for a caller, so reading, adding an item and submitting cannot
+     forget it. Kafka messages use another method without this check. Everyone who knows
+     the id of a guest order can use it.
+   - **Session.** Spring Session keeps logins in PostgreSQL, so they survive a restart.
+     A login ends after 24 hours without use and after 7 days at most
+     (`app.session.max-age`, also the age of the cookie). Each login gets a new random
+     id. The cookie is `HttpOnly` and `SameSite=Strict`. It is `Secure` too, but the local
+     Compose file turns that off with `SERVER_SERVLET_SESSION_COOKIE_SECURE`.
+   - **Origin check.** `OtherWebsiteInterceptor` runs before every call that changes
+     something. If the browser sent `Sec-Fetch-Site`, it must be `same-origin`. If it sent
+     `Origin`, that must be the address of the request, or `APP_WEBSITE_PUBLICORIGIN` if
+     that is set. A call with neither header, such as curl, passes only without a session
+     cookie. `X-Forwarded-*` headers are ignored.
+   - **Passwords.** 15 to 128 characters. `PasswordHasher` stores Argon2id hashes
+     (19 MiB, 2 rounds, 1 lane). At most 4 are computed at once and 46 wait, without
+     holding a database connection.
+   - **Wrong passwords.** `LoginThrottle` counts a try in the database before it checks the
+     password, so many tries at once cannot pass the limit. Unknown emails count too and
+     take about as long, so a login does not tell who has an account. Sign-up does tell it.
+   - **Limits.** Nothing checks that an email belongs to the customer. A password cannot be
+     changed or reset. An email must be plain ASCII. There is no limit per network
+     address, only per email.
+8. **Expose health.** `management.endpoints.web.exposure.include=health,info`.
 
 ### order-service schema
 
-Migrations `V1`–`V10`: the order and item tables, the outbox, per-item
+Migrations `V1`–`V11`: the order and item tables, the outbox, per-item
 `reserved` flags, the `processed_events` ledger, the optimistic-lock
 `version`, the `submitted` flag, the `payment_status` column, a hardening
 pass (NOT NULL and CHECK constraints, publisher-shaped partial indexes,
-retention indexes), the `products` table, and the `NOT_REQUIRED` payment
-status.
+retention indexes), the `products` table, the `NOT_REQUIRED` payment
+status, and the accounts: `accounts`, `login_throttle`, `orders.account_id` (empty for
+a guest order), `spring_session` and `spring_session_attributes`.
 
 ## inventory-service responsibilities
 
@@ -339,11 +378,11 @@ The rules, as coded in the aggregate:
 - **Flyway migrations** with `ddl-auto=validate` everywhere; schemas hardened
   with NOT NULL and CHECK constraints so no write path can persist an
   unrepresentable row.
-- **Testcontainers test suites** per service (order 277, inventory 99,
+- **Testcontainers test suites** per service (order 346, inventory 99,
   payment 73) plus a 17-test cross-service end-to-end suite that runs all
   three boot jars as containers against real Kafka and three PostgreSQL
   instances.
-- **Browser tests** of the shop page: 57 with a faked API and 5 against the running
+- **Browser tests** of the shop page: 78 with a faked API and 6 against the running
   shop.
 - **Tests of the admin page**: 138, in a real browser and over HTTP, against the running
   shop.
@@ -353,7 +392,8 @@ The rules, as coded in the aggregate:
 
 ## Not implemented (by design, for now)
 
-- **notification-service** — no code in this repository.
+- **notification-service** — no code in this repository. The shop sends no email, so it
+  has no email check and no password reset.
 - Redis or any distributed cache.
 - Metrics/tracing beyond Actuator health and info on order-service.
 - Load testing, continuous **deployment**, and cloud infrastructure (CI itself

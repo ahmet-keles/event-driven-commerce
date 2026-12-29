@@ -23,6 +23,7 @@ Add a row for each feature.
 |---|---|---|
 | Start, stop and quick start | [start-and-stop.md](start-and-stop.md) | Start the whole shop with one command, change ports, stop it, delete the data |
 | Shop page | [shop-page.md](shop-page.md) | Choose products, order them and watch the order in a browser |
+| Accounts and login | [accounts.md](accounts.md) | Sign up, log in, see your own orders, log out |
 | Order API | [order-api.md](order-api.md) | Place an order and follow it with HTTP calls |
 | Product catalog | [product-catalog.md](product-catalog.md) | Load products, prices and stock from a CSV file |
 | Dead-letter tool | [dead-letters.md](dead-letters.md) | List messages that failed and send one back |

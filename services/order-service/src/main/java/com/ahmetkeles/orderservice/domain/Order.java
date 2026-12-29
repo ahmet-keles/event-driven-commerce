@@ -25,6 +25,8 @@ public class Order {
 
     private UUID customerId;
 
+    private UUID accountId;
+
     @Enumerated(EnumType.STRING)
     private OrderStatus status;
 
@@ -83,6 +85,12 @@ public class Order {
         this.submitted = false;
         this.createdAt = Instant.now();
         this.updatedAt = Instant.now();
+    }
+
+    public static Order ofAccount(UUID accountId, String currency) {
+        Order order = new Order(accountId, currency);
+        order.accountId = accountId;
+        return order;
     }
 
     /**
@@ -304,6 +312,10 @@ public class Order {
 
     public UUID getCustomerId() {
         return customerId;
+    }
+
+    public UUID getAccountId() {
+        return accountId;
     }
 
     public OrderStatus getStatus() {
