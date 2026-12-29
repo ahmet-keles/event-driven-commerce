@@ -1,5 +1,7 @@
 package com.ahmetkeles.orderservice.service;
 
+import com.ahmetkeles.orderservice.account.LoggedInAccount;
+import com.ahmetkeles.orderservice.account.NotLoggedInException;
 import com.ahmetkeles.orderservice.domain.Order;
 import com.ahmetkeles.orderservice.domain.OrderItem;
 import com.ahmetkeles.orderservice.domain.OrderStatus;
@@ -17,6 +19,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -47,7 +50,9 @@ public class OrderService {
 
     @Transactional
     public Order createOrder(UUID customerId, String currency) {
-        Order order = orderRepository.save(new Order(customerId, currency));
+        Order order = orderRepository.save(LoggedInAccount.id()
+                .map(accountId -> Order.ofAccount(accountId, currency))
+                .orElseGet(() -> new Order(customerId, currency)));
 
         OrderCreatedEvent event = new OrderCreatedEvent(
                 order.getId(),
@@ -68,7 +73,13 @@ public class OrderService {
 
     @Transactional(readOnly = true)
     public Order getOrder(UUID orderId) {
-        return findOrderWithItems(orderId);
+        return findOrderOfCaller(orderId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Order> getOwnOrders() {
+        UUID accountId = LoggedInAccount.id().orElseThrow(NotLoggedInException::new);
+        return orderRepository.findByAccountIdAndSubmittedTrueOrderByCreatedAtDescIdDesc(accountId);
     }
 
     /**
@@ -88,7 +99,7 @@ public class OrderService {
      */
     @Transactional
     public Order submitOrder(UUID orderId) {
-        Order order = findOrderWithItems(orderId);
+        Order order = findOrderOfCaller(orderId);
 
         if (order.submit() && order.getStatus() == OrderStatus.CONFIRMED) {
             writeOrderConfirmedEventIfPaymentIsRequired(order);
@@ -109,7 +120,7 @@ public class OrderService {
      */
     @Transactional
     public void markItemReserved(UUID orderId, UUID orderItemId) {
-        Order order = findOrderWithItems(orderId);
+        Order order = findOrderForEvent(orderId);
 
         if (!order.markItemReserved(orderItemId)) {
             return;
@@ -140,7 +151,7 @@ public class OrderService {
 
     @Transactional
     public void completePayment(UUID orderId) {
-        Order order = findOrderWithItems(orderId);
+        Order order = findOrderForEvent(orderId);
         order.completePayment();
     }
 
@@ -155,7 +166,7 @@ public class OrderService {
      */
     @Transactional
     public void failPayment(UUID orderId) {
-        Order order = findOrderWithItems(orderId);
+        Order order = findOrderForEvent(orderId);
 
         if (!order.failPayment()) {
             return;
@@ -184,7 +195,7 @@ public class OrderService {
      */
     @Transactional
     public void cancelOrder(UUID orderId) {
-        Order order = findOrderWithItems(orderId);
+        Order order = findOrderForEvent(orderId);
 
         if (!order.cancel()) {
             return;
@@ -202,7 +213,7 @@ public class OrderService {
 
     @Transactional
     public Order addItem(UUID orderId, UUID productId, int quantity) {
-        Order order = findOrderWithItems(orderId);
+        Order order = findOrderOfCaller(orderId);
         order.requireModifiable();
 
         Product product = productRepository.findById(productId)
@@ -233,7 +244,14 @@ public class OrderService {
         return order;
     }
 
-    private Order findOrderWithItems(UUID orderId) {
+    private Order findOrderOfCaller(UUID orderId) {
+        return orderRepository.findWithItemsById(orderId)
+                .filter(order -> order.getAccountId() == null
+                        || LoggedInAccount.id().filter(order.getAccountId()::equals).isPresent())
+                .orElseThrow(() -> new OrderNotFoundException(orderId));
+    }
+
+    private Order findOrderForEvent(UUID orderId) {
         return orderRepository.findWithItemsById(orderId)
                 .orElseThrow(() -> new OrderNotFoundException(orderId));
     }

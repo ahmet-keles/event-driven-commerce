@@ -113,6 +113,19 @@ example `postgres:5432` and `kafka:9092`. So the `*_HOST` variables and
 `KAFKA_BOOTSTRAP_SERVERS` change nothing inside Docker, and the `*_PORT` variables
 change only the port on your computer.
 
+### Settings for a shop behind HTTPS
+
+order-service has two settings for the login. Compose does not read them from `.env`.
+
+| Variable | Used for | In Compose | Default on the host |
+|---|---|---|---|
+| `SERVER_SERVLET_SESSION_COOKIE_SECURE` | the browser sends the login cookie only over HTTPS | `false`, because the local shop has no HTTPS | `true` |
+| `APP_WEBSITE_PUBLICORIGIN` | the address of the shop page, such as `https://shop.example`; calls from other websites are refused | not set | empty: the address of each request is used |
+
+Behind a proxy that adds HTTPS, set the second one. order-service sees only plain HTTP
+there and would refuse its own page. Write no `/` at the end, or the service does not
+start.
+
 A database keeps the name, user and password it was created with. If you change
 them in `.env` later, the services can no longer connect. Put the old values
 back, or run `docker compose down -v` and start again. **That deletes all data.**
@@ -563,8 +576,8 @@ that:
   catalog
 - a normal order is paid, one of 1000.00 or more is declined, and a sold-out product
   is cancelled
-- the page handles wrong quantities, errors, retries and reloads. These 57 tests use
-  a faked API. The other 5 use the running shop
+- the page handles wrong quantities, errors, retries and reloads, and sign-up, login and
+  "Your orders". These 78 tests use a faked API. The other 6 use the running shop
 - a second start loads nothing and keeps a changed price and stock
 - the page still reaches order-service after that container gets a new address
 

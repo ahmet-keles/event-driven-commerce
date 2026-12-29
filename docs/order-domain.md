@@ -11,7 +11,10 @@ Represents a customer's purchase request.
 ### Fields
 
 - `id` — UUID that uniquely identifies the order
-- `customerId` — UUID identifying the customer
+- `customerId` — UUID identifying the customer; for a logged-in customer it is the
+  id of the account, for a guest it is the id that was sent
+- `accountId` — the account that owns the order, empty for a guest order; it comes
+  only from the login, never from the request
 - `status` — current state of the order (`PENDING`, `CONFIRMED`, `CANCELLED`)
 - `submitted` — whether the client has finished assembling the order; items
   can only be added while the order is `PENDING` and unsubmitted, and the

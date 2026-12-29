@@ -22,6 +22,8 @@ class FakeShop:
     A fault is "down" (no connection), "lost" (the request is carried out, but the answer never
     arrives), "bad_gateway" (nginx without order-service), "stock_refused" (the order was
     cancelled before the submit) or a refusal like (404, "product_not_found").
+
+    Accounts are kept by email. `logged_in` is the email of the session, or None for a guest.
     """
 
     def __init__(self, page):
@@ -33,6 +35,9 @@ class FakeShop:
             product("Paris map", "5.00", "EUR"),
         ]
         self.orders = {}
+        self.accounts = {}
+        self.owners = {}
+        self.logged_in = None
         self.calls = []
         self.held = []
         self.held_action = None
@@ -69,8 +74,11 @@ class FakeShop:
         while self.held:
             self.held.pop(0)()
 
-    def submitted_order(self, name="Coffee mug", quantity=2):
-        order = self.new_order(str(uuid.uuid4()), "USD")
+    def add_account(self, email, password="violet kettle on the roof"):
+        self.accounts[email] = {"id": str(uuid.uuid4()), "password": password}
+
+    def submitted_order(self, name="Coffee mug", quantity=2, owner=None):
+        order = self.new_order(str(uuid.uuid4()), "USD", owner)
         self.add_item(order, self.id_of(name), quantity)
         order["submitted"] = True
         order["status"], order["paymentStatus"] = self.state
@@ -130,6 +138,15 @@ class FakeShop:
     def recognize(self, method, path):
         if (method, path) == ("GET", "/api/products"):
             return "products", None
+        accounts = {
+            ("POST", "/api/accounts"): "sign_up",
+            ("GET", "/api/session"): "session",
+            ("POST", "/api/session"): "log_in",
+            ("DELETE", "/api/session"): "log_out",
+            ("GET", "/api/orders"): "list",
+        }
+        if action := accounts.get((method, path)):
+            return action, None
         if (method, path) == ("POST", "/api/orders"):
             return "create", None
         if match := re.fullmatch(r"/api/orders/([^/]+)(/items|/submit)?", path):
@@ -154,16 +171,19 @@ class FakeShop:
             status, answer = fault or self.handle(action, order_id, body)
             if isinstance(answer, str):
                 answer = {"status": status, "error": answer, "message": "Refused by the fake shop"}
+            if status == 204:
+                route.fulfill(status=status)
+                return
             route.fulfill(
                 status=status,
                 content_type="application/json",
                 body=json.dumps(answer, default=float),
             )
 
-    def new_order(self, customer_id, currency):
+    def new_order(self, customer_id, currency, owner=None):
         order = {
             "id": str(uuid.uuid4()),
-            "customerId": customer_id,
+            "customerId": self.accounts[owner]["id"] if owner else customer_id,
             "status": "PENDING",
             "paymentStatus": "NOT_STARTED",
             "submitted": False,
@@ -174,6 +194,7 @@ class FakeShop:
             "items": [],
         }
         self.orders[order["id"]] = order
+        self.owners[order["id"]] = owner
         return order
 
     def add_item(self, order, product_id, quantity):
@@ -198,15 +219,43 @@ class FakeShop:
                 currency = body["currency"]
             except (KeyError, TypeError, ValueError, AttributeError):
                 return 400, "validation_error"
-            return 201, self.new_order(body["customerId"], currency)
+            return 201, self.new_order(body["customerId"], currency, self.logged_in)
+        if action in ("sign_up", "session", "log_in", "log_out", "list"):
+            return self.handle_account(action, body)
         order = self.orders.get(order_id)
-        if order is None:
+        if order is None or self.owners[order_id] not in (None, self.logged_in):
             return 404, "not_found"
         if action == "add":
             return self.handle_add(order, body)
         if action == "submit":
             return self.handle_submit(order)
         return 200, order
+
+    def handle_account(self, action, body):
+        if action == "sign_up":
+            if "@" not in body["email"] or not 15 <= len(body["password"]) <= 128:
+                return 400, "validation_error"
+            if body["email"] in self.accounts:
+                return 409, "email_taken"
+            self.add_account(body["email"], body["password"])
+            return 201, {"email": body["email"]}
+        if action == "log_in":
+            account = self.accounts.get(body["email"])
+            if account is None or account["password"] != body["password"]:
+                return 401, "login_failed"
+            self.logged_in = body["email"]
+        if action == "log_out":
+            self.logged_in = None
+            return 204, None
+        if action == "list":
+            if self.logged_in is None:
+                return 401, "not_logged_in"
+            own = [order for order in self.orders.values() if self.is_listed(order)]
+            return 200, own[::-1]
+        return 200, {"email": self.logged_in}
+
+    def is_listed(self, order):
+        return order["submitted"] and self.owners[order["id"]] == self.logged_in
 
     def handle_add(self, order, body):
         if type(body.get("quantity")) is not int or body["quantity"] < 1:

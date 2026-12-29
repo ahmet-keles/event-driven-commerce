@@ -346,7 +346,10 @@ under `app.retention.*`):
 - **`processed_events` rows** older than the ledger max age (default 30 d)
   are deleted.
 
-Every `DELETE` is bounded (`batch-size` 500, at most `max-batches-per-run` 10
+order-service also deletes counts of wrong passwords that nobody added to for an hour
+(`LoginThrottleRetentionJob`). That is one plain `DELETE` without batches.
+
+Every other `DELETE` is bounded (`batch-size` 500, at most `max-batches-per-run` 10
 batches per table per run, each batch its own short transaction), and batches
 claim victims with `FOR UPDATE SKIP LOCKED`, so concurrent replicas partition
 the work and never touch the publisher's claims. The bounds are

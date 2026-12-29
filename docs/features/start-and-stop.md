@@ -28,5 +28,5 @@ To change ports, set the variables below in `.env` or in the terminal before the
 **Known limits**
 
 - Only one copy runs at a time, because the container names, the ports and the network `commerce-net` are fixed.
-- For your own computer only: no login, public default passwords, simulated payments.
+- For your own computer only: public default passwords, simulated payments, and accounts without an email check.
 - Not checked: `down -v` without `--rmi local`, ports set in a `.env` file (they were set in the terminal), the fixed container names and `commerce-net` (this run used its own names), and Windows.

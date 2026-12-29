@@ -9,8 +9,22 @@
   <script type="module" src="app.js"></script>
 </head>
 <body>
-  <h1>Shop</h1>
+  <header>
+    <h1>Shop</h1>
+    <fieldset id="visitor" aria-label="Account">
+      <div id="guest" hidden>
+        <button id="log-in" type="button">Log in</button>
+        <button id="sign-up" type="button">Sign up</button>
+      </div>
+      <div id="customer" hidden>
+        <span id="email"></span>
+        <button id="your-orders" type="button">Your orders</button>
+        <button id="log-out" type="button">Log out</button>
+      </div>
+    </fieldset>
+  </header>
   <p id="alert" role="alert"></p>
+  <div id="account"></div>
 
   <main id="shop" hidden>
     <section aria-labelledby="products-title">
@@ -45,6 +59,42 @@
     <div id="slow" aria-live="polite"></div>
     <p><a href="/">Start a new order</a></p>
   </main>
+
+  <template id="account-form">
+    <form method="post" aria-labelledby="account-title">
+      <div class="title">
+        <h2 id="account-title"></h2>
+        <button type="button" class="close">Close</button>
+      </div>
+      <p id="account-note"></p>
+      <label for="email-field">Email</label>
+      <input id="email-field" name="email" type="email" autocomplete="username" required>
+      <label for="password-field">Password</label>
+      <input id="password-field" name="password" type="password" required
+             aria-describedby="account-note password-hint">
+      <p id="password-hint" class="hint"></p>
+      <button type="submit" class="primary"></button>
+    </form>
+  </template>
+
+  <template id="order-list">
+    <section aria-labelledby="account-title">
+      <div class="title">
+        <h2 id="account-title" tabindex="-1">Your orders</h2>
+        <button type="button" class="close">Close</button>
+      </div>
+      <p id="account-note" aria-live="polite">Loading your orders</p>
+      <ul role="list" aria-labelledby="account-title"></ul>
+    </section>
+  </template>
+
+  <template id="order-row">
+    <li>
+      <a class="name"></a>
+      <span class="state"></span>
+      <span class="price"></span>
+    </li>
+  </template>
 
   <template id="product-row">
     <li>

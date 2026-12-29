@@ -1,5 +1,11 @@
 package com.ahmetkeles.orderservice.api;
 
+import com.ahmetkeles.orderservice.account.EmailTakenException;
+import com.ahmetkeles.orderservice.account.InvalidPasswordException;
+import com.ahmetkeles.orderservice.account.LoginFailedException;
+import com.ahmetkeles.orderservice.account.NotLoggedInException;
+import com.ahmetkeles.orderservice.account.TooBusyException;
+import com.ahmetkeles.orderservice.account.TooManyAttemptsException;
 import com.ahmetkeles.orderservice.domain.EmptyOrderSubmissionException;
 import com.ahmetkeles.orderservice.domain.OrderNotModifiableException;
 import com.ahmetkeles.orderservice.service.CurrencyMismatchException;
@@ -70,6 +76,45 @@ public class RestExceptionHandler {
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ApiError> handleIllegalArgument() {
         return error(HttpStatus.BAD_REQUEST, "invalid_argument", "Invalid request");
+    }
+
+    @ExceptionHandler(EmailTakenException.class)
+    public ResponseEntity<ApiError> handleEmailTaken() {
+        return error(HttpStatus.CONFLICT, "email_taken", "There is already an account with this email");
+    }
+
+    @ExceptionHandler(InvalidPasswordException.class)
+    public ResponseEntity<ApiError> handleInvalidPassword() {
+        return error(HttpStatus.BAD_REQUEST, "validation_error", "The password must have 15 to 128 characters");
+    }
+
+    @ExceptionHandler(LoginFailedException.class)
+    public ResponseEntity<ApiError> handleLoginFailed() {
+        return error(HttpStatus.UNAUTHORIZED, "login_failed", "Email or password is wrong");
+    }
+
+    @ExceptionHandler(TooManyAttemptsException.class)
+    public ResponseEntity<ApiError> handleTooManyAttempts() {
+        return error(
+                HttpStatus.TOO_MANY_REQUESTS,
+                "too_many_attempts",
+                "Too many wrong tries. Wait 15 minutes and try again"
+        );
+    }
+
+    @ExceptionHandler(TooBusyException.class)
+    public ResponseEntity<ApiError> handleTooBusy() {
+        return error(HttpStatus.SERVICE_UNAVAILABLE, "too_busy", "The shop is busy. Try again in a moment");
+    }
+
+    @ExceptionHandler(NotLoggedInException.class)
+    public ResponseEntity<ApiError> handleNotLoggedIn() {
+        return error(HttpStatus.UNAUTHORIZED, "not_logged_in", "Log in first");
+    }
+
+    @ExceptionHandler(OtherWebsiteException.class)
+    public ResponseEntity<ApiError> handleOtherWebsite() {
+        return error(HttpStatus.FORBIDDEN, "other_website", "This request did not come from the shop's own page");
     }
 
     private ResponseEntity<ApiError> error(HttpStatus status, String error, String message) {

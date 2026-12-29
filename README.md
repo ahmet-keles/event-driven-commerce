@@ -17,13 +17,14 @@ with transactional outboxes, idempotent consumers, and compensating actions.
 ## Architecture
 
 - **storefront** — a small web page to choose products, order them and watch the
-  order. nginx serves it and passes `/api/` to order-service.
+  order, as a guest or with an account. nginx serves it and passes `/api/` to order-service.
 - **admin** — a private, read-only web page with the orders, the stock and the
   dead letters. It changes nothing.
-- **order-service** — the only HTTP API (`/api/products`, `/api/orders`):
+- **order-service** — the only HTTP API (`/api/products`, `/api/orders`,
+  `/api/accounts`, `/api/session`):
   clients read the product catalog, assemble an order item by item, then
   explicitly **submit** it. Prices always come from the catalog, never from the
-  client. Owns the order state machine, emits order events through its outbox, and applies inventory and
+  client. Owns the customer accounts and the login. Owns the order state machine, emits order events through its outbox, and applies inventory and
   payment outcomes idempotently.
 - **inventory-service** — Kafka-only. Reserves stock per order item
   (optimistically locked, idempotent), reports success or failure as events,
@@ -224,7 +225,7 @@ Docker must be running — the integration tests start real PostgreSQL and Kafka
 containers via Testcontainers.
 
 ```bash
-(cd services/order-service && ./mvnw test)        # 277 tests
+(cd services/order-service && ./mvnw test)        # 346 tests
 (cd services/inventory-service && ./mvnw test)    # 99 tests
 (cd services/payment-service && ./mvnw test)      # 73 tests
 ```
@@ -247,6 +248,7 @@ push to `main` and every pull request into `main`. So do three scripts:
 ## Project Status
 
 v1.0 — the order → inventory → payment saga is complete and tested end to
-end. One Docker Compose command starts the shop page, the admin page, all three services, Kafka,
+end. Customers can sign up and log in. Do not make the shop public yet: email addresses
+are not checked and a forgotten password cannot be reset. One Docker Compose command starts the shop page, the admin page, all three services, Kafka,
 and the three PostgreSQL databases on your computer. Natural next steps: a notification
 service, metrics/tracing beyond Actuator health, and cloud deployment.
